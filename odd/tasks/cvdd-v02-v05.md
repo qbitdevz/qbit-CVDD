@@ -28,7 +28,7 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 | T2b | S7 | gentle-ai-worker, worktree ../qbit-CVDD-v02 | done | 22d5152 |
 | T2c | S8 | gentle-ai-worker, worktree ../qbit-CVDD-v02 | done | 6bad6fa |
 | T2d | S9 | gentle-ai-worker, worktree ../qbit-CVDD-v02 | done | 0087c38, 0fe52bd + see L19 |
-| T3 | S3 | gentle-ai-worker, branch feat/cvdd-v0.3 | pending | — |
+| T3 | S3 | gentle-ai-worker, branch feat/cvdd-v0.3 | review | see L23 |
 | T4 | S4 | worker after T3 | pending | — |
 | T1b | S6 | gentle-ai-worker, branch feat/cvdd-equivalencias-estrictas (parallel with T2) | done | see L6 |
 | T5 | S5 | worker after T4; LLM provider/credentials decision first | pending | — |
@@ -57,3 +57,4 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 - **L20** (native review review-4ec753b61790453c of 0fe52bd..48c8380): approved; advisory R4: «No hay nada que revisar a mano» was printed even when another tenant failed to discard. Fixed inline test-first (RED: message printed with FALLO DESCARTAR J-01-1; GREEN): `descartar()` returns `fallidos` as data, the message names them and asks for manual cleanup. `npm test` 447/447, `test:runtime` 20/20, off+senales 41/41 three runs, no orphans.
 - **L21** (v0.2 merged as PR #7, 93fa3c3): `npm test` 447/447 on main, e2e green.
 - **L22** (user decisions for v0.3): result transport «Las dos» (the `mision.mjs sesion` receives the browser result through a local receiver when reachable, and the browser always offers «Descargar resultado» as a fallback that `mision.mjs registrar <archivo>` ingests); persona «La persona la escribe al empezar (Recomendado)» (the mission asks name, role and organisation at the start; they go into the evidence).
+- **L23** (T3 evidence): Node RED 7 files then GREEN; browser specs RED 18/21 against a HEAD copy then GREEN; no separate RED for sesion-receptor.test (4) and the last registro.spec test. Differential vs HEAD over 13 existing commands: same exit codes; only the usage text and the `entorno` key of the validacion bundle changed (intended). Parent rerun: `npm test` 515/515, `lint:ejemplo` 0/5, `lint:solo` 0, `test:e2e` green, `test:runtime` 29/29, off+senales 41/41 three runs; `cvdd informe` on the example exit 0. Five orphan `mision.mjs sesion` processes from the worker's base-copy RED runs were found and killed (not from the new code) → check that the new tests kill spawned sessions on failure. Worker decisions: quote required for «no es lo que quiero»; optional `friccion` appended to evidence; `cvdd informe` (not mision.mjs).

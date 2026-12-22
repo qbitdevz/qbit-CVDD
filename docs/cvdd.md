@@ -648,6 +648,50 @@ La sesión descarta los espacios al terminar, y termina así:
   enlaces siguen vivos hasta que llegue una señal o se escriba algo. Solo en una terminal, Ctrl+D también termina.
   La sesión lo avisa al imprimir los enlaces.
 
+#### Quién hace la misión y cómo llega el resultado (v0.3)
+
+- **Persona.** Antes del primer paso la misión muestra «Antes de empezar» y pide **nombre, rol y organización** de quien la hace
+  (los tres obligatorios, una sola línea de hasta 100 caracteres cada uno). Van en el resultado (`persona`) y, tal cual, en la
+  evidencia (sección 8.2). Se muestran siempre como texto, nunca como HTML. Sin ellos la guía no empieza.
+- **Dos caminos, una sola función.** Al terminar, la misión intenta entregar el resultado al **receptor** de la sesión y, pase lo que
+  pase, ofrece **«Descargar resultado»**: el mismo resultado como un archivo JSON (`cvdd-resultado-J-NN-<fecha>.json`).
+  `mision.mjs sesion` registra lo que llega al receptor y `mision.mjs registrar <archivo> [carpeta] [--corridas CARPETA]` registra el
+  archivo descargado; los dos pasan por la misma función, `registrarResultado` (sección 8.4), con las mismas validaciones.
+- **El receptor.** `mision.mjs sesion` abre un servidor HTTP local (solo módulos de Node) en `--receptor-host` (por defecto
+  `127.0.0.1`) y `--receptor-puerto` (por defecto uno libre) y lo imprime: `Receptor de resultados: http://127.0.0.1:41233 (solo acepta
+  el resultado de estas misiones, con la clave de esta sesión; los enlaces la llevan).` El host tiene que ser una dirección concreta (no
+  `0.0.0.0` ni `::`: el enlace la lleva) o sale con 2; con el puerto ocupado sale con 1 antes de crear ningún espacio
+  (`no se pudo abrir el receptor en 127.0.0.1:41233: EADDRINUSE.`). Se cierra al empezar a descartar los espacios.
+- **El enlace de la misión** lleva, en el fragmento (`#…`, que el servidor del entorno nunca recibe), la dirección del receptor, la
+  **clave de la sesión** y el espacio de esa misión: `…/?tenant=ab12&cvdd=J-01#cvdd-receptor=http%3A%2F%2F127.0.0.1%3A41233&cvdd-token=<32 caracteres>&cvdd-espacio=ab12`.
+  La clave son 24 bytes al azar (base64url), una por sesión; no se guarda en ningún archivo y vale hasta que termina la sesión. El
+  runtime solo entrega el resultado a un receptor local o de la red privada (`localhost`, `127.0.0.0/8`, `::1`, `10/8`, `172.16/12`,
+  `192.168/16`) y que venga con la clave; si no, solo ofrece descargarlo. Si el receptor no se alcanza (la persona no está en la máquina de
+  la sesión, otro navegador, otro puerto), el panel dice `No pudimos enviar el resultado automáticamente (…). Descargalo y pasáselo a quien te
+  preparó la prueba.`
+- **Qué acepta el receptor** (`POST /resultado`, `Authorization: Bearer <clave>`, `Content-Type: application/json`). Todo lo que rechaza da
+  un 4xx y **no escribe nada**:
+
+  | Código | Cuándo |
+  |---|---|
+  | 401 | Falta la clave de la sesión o no es la correcta (se compara en tiempo constante) |
+  | 403 | El `Origin` no es el del entorno de las misiones (el del entorno y el de los enlaces; también el preflight, y sin cabeceras CORS); el `Host` no es el del receptor (DNS rebinding); la misión o el espacio de prueba del resultado no son los de esta sesión |
+  | 404 / 405 | Otra ruta, u otro método que `POST` (y `OPTIONS` para CORS) |
+  | 409 / 429 | Ese resultado ya se registró (misma misión, espacio e `inicio`); la misión ya tiene 5 resultados en la sesión |
+  | 413 / 415 | El cuerpo pesa más de 65536 bytes; no es `application/json` |
+  | 400 | No es JSON, o no cumple el esquema (campos de más o de menos, tipos y largos acotados, fecha inexistente; `no_es_lo_que_quiero` sin cita) |
+  | 422 | Lo rechaza `registrarResultado` (sección 8.4): journey vencido, contrato en borrador, otro build o huella… |
+  | 201 | Registrado: `{ "ok": true, "archivo": "cvdd/aceptaciones/2026-04-02-J-01.json" }`, y la sesión imprime qué escribió |
+
+  Un `Origin` ausente (curl, una herramienta) vale solo con la clave. Para el navegador, el receptor contesta el preflight de CORS
+  (también `Access-Control-Allow-Private-Network`) solo al origen del entorno.
+- **Contra qué se compara.** Con el receptor, el build y la huella de cada misión son los que `sesion` **ofreció** (los de `preparar`,
+  sección 7.1). Con `registrar`, el build del resultado tiene que ser un build cuya corrida en modo `test` pasó (`test-results/cvdd`,
+  `CVDD_CORRIDAS` o `--corridas`) con la huella del resultado, y el journey de hoy tiene que tener esa misma huella.
+- **Qué no es.** El resultado lo manda un navegador (o un archivo que alguien pudo editar): `registrarResultado` valida su forma, su
+  coherencia con la comprobación del journey, el build, la huella y el sello, pero no puede probar quién lo hizo. La evidencia es un
+  registro interno verificable con git (sección 8.2), no un certificado. Quien tenga el enlace tiene la clave: no lo compartas fuera de la sesión.
+
 ### 7.3 Activación en el build
 
 CVDD se controla con una variable **de compilación**, no de ejecución, para que el código que no se usa
@@ -665,7 +709,9 @@ pueda olvidar: `prod`, `Production`, `produccion`, `prd`, `live`, `production-eu
 `PRODUCTION_EU`, `producción` (NFC o NFD), `prod1`, `live2`, `prd1`, `production2`, `ｐｒｏｄ` (ancho completo), `prod` con un carácter de ancho cero o un guion blando (U+00AD) en el medio, un nombre vacío o uno desconocido (`beta`) se rechazan igual; si es un entorno de pruebas, se agrega a `entornos_validacion`. La regla normaliza con NFKC, quita los caracteres de formato (`Cf`: ancho cero, U+00AD, U+180E, U+2061…) y corta el nombre en palabras (en lo que no es letra o número y entre letra y número); **una palabra de producción pegada a otra palabra** (`prodeu`, `liveeu`) **no se detecta** —no se puede cortar sin falsos positivos como `product` u `olive`—, ni tampoco los parecidos de otro alfabeto (cirílico): la lista de `entornos_validacion` no debe tener nombres así, y la lista de entornos de pruebas es la defensa principal. Es la
 misma regla (`scripts/bundle/modo.mjs`) para el plugin de Vite y para la receta genérica, y la misma definición de
 «parece producción» (`pareceProduccion`, `scripts/lib/journey.mjs`) que valida `entornos_validacion`. `ayuda` y `off` no miran
-el nombre. Un build de `validacion` además necesita el id del build (`CVDD_BUILD` o el commit de git, sección 7.1).
+el nombre. Un build de `validacion` además necesita el id del build (`CVDD_BUILD` o el commit de git, sección 7.1) y deja en el bundle el
+**entorno** para el que se compiló (`entorno`: el `mode` de Vite o `--para`, normalizado a minúsculas), que la misión copia al resultado y va
+a `build.entorno` de la evidencia (sección 8.2).
 
 El código de CVDD se carga con importación dinámica detrás de esa constante. Con `CVDD_MODO=off` la
 aplicación tiene que compilar igual que sin CVDD; la verificación de la etapa v0.2 lo comprueba
@@ -716,7 +762,8 @@ export default defineConfig({ plugins: [cvdd({ raiz: __dirname })] });
 1. Definir `__CVDD_MODO__` con el valor de `CVDD_MODO` (`define` de esbuild, `DefinePlugin` de webpack,
    `env`/`define` de Next).
 2. Poner el mismo punto de contacto, con la importación dinámica de un módulo propio que importe
-   `runtime/arranque.mjs`, `runtime/tour.mjs` (y `runtime/mision.mjs` si el modo es `validacion`).
+   `runtime/arranque.mjs`, `runtime/tour.mjs` (y `runtime/mision.mjs` si el modo es `validacion`; ahí `arrancar` recibe además el `entorno`
+   del bundle, junto con `modo`, `build` y `journeys`).
 3. Generar los journeys con
    `node <skill>/scripts/bundle/generar.mjs --modo validacion --para staging --salida cvdd-bundle.json`.
    La herramienta tiene que cargar CSS (Driver.js trae `driver.css`). `--para` tiene que ser un entorno de la
@@ -736,7 +783,7 @@ comprobación no es concluyente; si la comprobación falla, el resultado es "no 
 | Resultado | Qué significa | Qué hace CVDD | Qué pasa en BCDD |
 |---|---|---|---|
 | **Aprobada** | El sistema cumple la regla y la persona está de acuerdo | Escribe `cvdd/aceptaciones/<fecha>-<journey>.json` | Una persona puede pasar el REQ a *Entregado* citando esa evidencia. Si la RN estaba *Vigente*, puede pasarla a *Acordada*. |
-| **No cumple** | El sistema hace otra cosa que lo que dice la regla | Arma un reporte con el journey, los datos y lo que se vio, listo para una tarea ODD con un test de Playwright en rojo | Nada: el contrato está bien, es un bug |
+| **No cumple** | El sistema hace otra cosa que lo que dice la regla | Arma un reporte con el journey, los datos y lo que se vio, listo para una tarea ODD con un test de Playwright en rojo (`cvdd/no-cumple/<fecha>-<journey>.md`, sección 8.4) | Nada: el contrato está bien, es un bug |
 | **No es lo que quiero** | El sistema cumple la regla, pero el cliente quiere otra cosa | Escribe `cvdd/feedback/<fecha>-<journey>.md` con la cita textual | El modo Actualizar de BCDD lo lee como fuente nueva |
 
 ### 8.2 Evidencia de aceptación
@@ -756,6 +803,14 @@ comprobación no es concluyente; si la comprobación falla, el resultado es "no 
 ```
 
 En modo `propia` el bloque `contrato` apunta a `cvdd/reglas.md` y no lleva `req` (sección 4.2).
+
+Cada campo sale del proyecto o del resultado de la misión: `contrato.ruta`, `contrato.version` (la de la fuente de reglas de hoy), `req` y `rn`
+de la fuente y del journey; `sello` es el del journey (los de las reglas que cita); `build.commit` es el id del build (sección 7.1) y
+`build.entorno` el entorno para el que se compiló (sección 7.3); `persona` es lo que escribió quien hizo la misión; `fecha` es su hora, con su
+zona, y el nombre del archivo usa su día; `comprobacion` lleva cada ancla de la comprobación y si se cumplió. Cada campo de primer nivel va en
+su línea y los valores chicos en una sola línea, como arriba. Si el journey superó un límite (`limites`, sección 5.1), el archivo suma **al
+final** un campo opcional `friccion` (`"friccion": [{ "tipo": "tiempo", "limite": 90, "real": 120 }]`); sin fricción no aparece, y el informe
+(sección 11.1) lo usa.
 
 Al pasar un REQ a *Entregado*, BCDD 0.5 suma a la columna *Fuente* del requisito
 `entregado: nombre · fecha · medio`, y el medio puede ser una misión de CVDD:
@@ -785,7 +840,55 @@ El pedido de $80.000 quedó en "Esperando aprobación".
 ```
 
 La cita va textual, entre comillas latinas, como en las fuentes de BCDD. CVDD no la interpreta ni
-propone la regla nueva; eso es trabajo de BCDD.
+propone la regla nueva; eso es trabajo de BCDD. La cita es **obligatoria** con este resultado (la misión no deja elegirlo sin ella: un
+feedback sin lo que dijo la persona no sirve a BCDD). «Lo que vio» sale de lo que la pantalla mostraba en cada ancla de la comprobación,
+sin interpretar (`- estado-pedido: «Esperando aprobación»`). Si hubo fricción, la cabecera suma una línea `friccion: [{ tipo: tiempo, limite: 90, real: 120 }]`
+al final, igual que en la evidencia.
+
+### 8.4 Cómo se registra (v0.3)
+
+`registrarResultado` (`skills/cvdd/scripts/lib/registrar.mjs`) es la **única** función que escribe los tres resultados: la llaman el receptor
+de la sesión y `mision.mjs registrar` (sección 7.2).
+
+| Resultado | Archivo | Formato |
+|---|---|---|
+| `aprobada` | `cvdd/aceptaciones/<fecha>-J-NN.json` | Sección 8.2, exacto |
+| `no_es_lo_que_quiero` | `cvdd/feedback/<fecha>-J-NN.md` | Sección 8.3, exacto, con la cita entre « » |
+| `no_cumple` | `cvdd/no-cumple/<fecha>-J-NN.md` | Reporte (abajo) |
+
+- **Nunca sobrescribe.** `<fecha>` es el día de quien hizo la misión. Si el archivo existe (también uno escrito a mano), el nuevo lleva `-2`,
+  `-3`… (`2026-04-02-J-01-2.json`) y el primero queda intacto. La carpeta tiene que quedar dentro del proyecto: si `cvdd/aceptaciones` es
+  un enlace a otra parte, no escribe.
+- **Nunca toca `bcdd/`.** El paso en BCDD solo se propone (abajo); lo confirma una persona.
+- **Qué rechaza, sin escribir nada** (cada rechazo dice por qué): un resultado que no cumple el esquema; un journey que no existe o no
+  es de misión; un contrato BCDD en `borrador`; un journey **vencido** (una regla que cita cambió desde que se selló, sección 6; un journey
+  vencido no puede dar evidencia ni feedback ni reporte: `J-01 venció: desde que se selló cambió la regla RN-02. Un journey vencido no puede
+  dar evidencia: revisalo y repetí la misión.`); un resultado cuyo **build** o **huella** no son los que se ofrecieron o los que pasaron en
+  modo `test` (sección 7.1; también un build `+sucio`); una comprobación que no es la del journey, o un resultado que la contradice
+  (`aprobada` con una comprobación fallida, `no_cumple` con todas cumplidas); una fecha en el futuro (más de un día).
+- **Propuesta para BCDD**, solo con `fuente: { tipo: bcdd }` y una misión aprobada: imprime la línea exacta que BCDD espera en la columna *Fuente*
+  del REQ, con el archivo que de verdad se escribió, y avisa si alguna RN citada estaba *Vigente* (una persona puede pasarla a *Acordada*):
+
+  ```
+  Propuesta para BCDD (CVDD no la aplicó: la confirma una persona):
+    En la columna Fuente de REQ-03, en bcdd/contrato.md:
+      entregado: Marta Gómez · 2026-04-02 · misión CVDD J-01 · cvdd/aceptaciones/2026-04-02-J-01.json
+  ```
+
+  Con feedback dice que el modo Actualizar de BCDD lo lee como fuente nueva; con «no cumple», que se abra una tarea ODD con el reporte; en
+  modo `propia` la evidencia es el registro y no hay paso en BCDD.
+- **El reporte «no cumple»** lleva: la cabecera (`cvdd`, `journey`, `contrato`, `build: { commit, entorno }`, `persona`, `fecha`), el
+  journey y la regla incumplida (su texto, de la fuente), lo que se esperaba, lo que se vio en cada comprobación (`- ✖ estado-pedido: tenía que
+  contener «Esperando aprobación»; se vio «Enviado al depósito»`), los **datos de prueba** que siembra el journey (un bloque `json`), los pasos y el
+  **comando exacto para ponerlo en rojo**, filtrado a ese journey:
+
+  ```sh
+  npx playwright test -c cvdd/playwright.config.mjs --grep "J-01 ·"
+  ```
+
+  Es el test del journey en modo `test` (título `J-01 · … · REQ-03 · RN-02`, sección 7): contra el código que falla, tiene que fallar con la misma
+  comprobación; la tarea ODD parte de ese test en rojo y de que el contrato está bien. Si el proyecto no tiene `cvdd/playwright.config.mjs`, el
+  reporte lo dice.
 
 ## 9. Texto para personas
 
@@ -819,7 +922,8 @@ Reglas:
 - Grabación de sesión desactivada por defecto; si se activa, con enmascarado de todos los campos.
 - El tiempo de referencia de cada paso sale de las corridas en modo `test` y de las primeras misiones,
   no de una estimación. Un paso que tarda más del triple de su referencia, o con abandono mayor al
-  20%, se marca con fricción en el informe.
+  20%, se marca con fricción en el informe. (Desde v0.3 el informe ya cuenta los resultados cuyo journey superó sus `limites`; la regla por paso
+  y por abandono necesita estos eventos y llega con v0.4.)
 
 ## 11. La skill CVDD
 
@@ -832,9 +936,28 @@ instalador de un comando.
 |---|---|
 | Hay contrato y una pantalla terminada sin journey | **Compilar:** lee el contrato y el Recorrido de BCDD y escribe los journeys |
 | Antes de ofrecer misiones o en CI | **Verificar:** corre el lint y los journeys en modo `test` |
-| Se va a hacer una sesión con el cliente | **Misión:** `mision.mjs preparar` lista las misiones que se pueden ofrecer (sección 7.1: corrida en `test` sobre el mismo build y contrato que no esté en `borrador`) y arma el mensaje; `mision.mjs sesion` abre un espacio efímero por misión y da los enlaces, y los descarta con Enter o una señal (Ctrl+C, SIGTERM, SIGHUP); sin terminal espera una señal (sección 7.2) |
-| Llegan resultados de misiones | **Registrar:** escribe evidencia o feedback y propone el paso en BCDD, sin darlo |
-| Piden estado o fricción | **Informe:** cobertura, vencidos, resultados y fricción |
+| Se va a hacer una sesión con el cliente | **Misión:** `mision.mjs preparar` lista las misiones que se pueden ofrecer (sección 7.1: corrida en `test` sobre el mismo build y contrato que no esté en `borrador`) y arma el mensaje; `mision.mjs sesion` abre un espacio efímero por misión y un receptor de resultados, da los enlaces, y los descarta con Enter o una señal (Ctrl+C, SIGTERM, SIGHUP); sin terminal espera una señal (sección 7.2) |
+| Llegan resultados de misiones | **Registrar:** escribe evidencia o feedback y propone el paso en BCDD, sin darlo: `mision.mjs sesion` lo hace con lo que llega al receptor y `mision.mjs registrar <archivo> [carpeta]` con el archivo que la persona descargó (secciones 7.2 y 8.4) |
+| Piden estado o fricción | **Informe:** cobertura, vencidos, resultados y fricción: `cvdd informe [carpeta] [--json]` (abajo) |
+
+**Registrar (v0.3).** Escribe en `cvdd/` y nada más; no edita `bcdd/` ni sobrescribe evidencia (sección 8.4). Códigos de salida de
+`mision.mjs registrar`: 0 registrado (imprime qué escribió y la propuesta para BCDD), 1 rechazado o ilegible (`✖ No se registró nada: …`,
+sin escribir nada), 2 uso incorrecto. El archivo no puede pesar más de 65536 bytes.
+
+**Informe (v0.3).** `cvdd informe [carpeta] [--json]` solo lee, y junta en un texto en español (o en datos con `--json`):
+
+- la **cobertura** y los **vencidos** que calcula `cvdd lint` (sección 11.3): `Cobertura: 1 de 5 RN acordadas con pantalla tienen journey; 1 tiene
+  motivo en «sin_mision» (RN-01); 3 sin journey ni motivo (RN-03, RN-04, RN-05).` y `Vencidos: J-01 (cambió la regla RN-02).`;
+- los **resultados de cada misión** que hay en `cvdd/aceptaciones/`, `cvdd/feedback/` y `cvdd/no-cumple/` (cuántas aprobadas, con feedback y
+  «no cumple»; la última aprobación y quién la hizo; y si la regla cambió después, `⚠ La última aprobación es anterior al cambio de la regla: hay
+  que repetir la misión.`), y los archivos de feedback y de «no cumple» pendientes de atender;
+- la **fricción** que se puede calcular hoy: los resultados cuyo `friccion` no está vacío (el journey superó `tiempo_maximo_s` o
+  `errores_tolerados`). La regla de la sección 10 por paso (más del triple de la referencia) y por abandono (más del 20%) necesita la telemetría y
+  llega con v0.4: el informe lo dice (`Todavía no se calcula (llega con la telemetría de v0.4): …`);
+- las advertencias y errores del lint, y los archivos de resultado que no se pudieron leer (`No se pudo leer: …`).
+
+Sale con 0 si pudo armar el informe (aunque haya advertencias o errores del lint) y con 1 si no pudo leer el proyecto (`cvdd.yaml` o la fuente de
+reglas); 2 por uso incorrecto. Es `cvdd informe` y no `mision.mjs informe` porque no es solo de las misiones: también resume cobertura y vencidos.
 
 ### 11.2 Qué RN llevan misión
 
@@ -903,7 +1026,7 @@ Cada etapa aporta valor sola. Si el proyecto se detiene en v0.1, igual queda alg
 |---|---|---|
 | **v0.1** | Formato de journey, sello, lint, ejecución en Playwright *(entregada)* | Tests de aceptación que citan el contrato y detectan reglas cambiadas |
 | **v0.2** | Runner de tour y misión sobre Driver.js, `CVDD_MODO` (plugin de Vite y receta genérica), adaptador de siembra, regla de publicación y modo Misión de la skill *(entregada)* | Validación del cliente sobre el sistema real |
-| **v0.3** | Evidencia, feedback y reporte "no cumple" con test en rojo | Cierra el ciclo con BCDD y ODD |
+| **v0.3** | Evidencia, feedback y reporte "no cumple" con test en rojo: persona al empezar, receptor de resultados en la sesión o descarga + `mision.mjs registrar`, `registrarResultado`, modos Registrar e Informe de la skill *(entregada)* | Cierra el ciclo con BCDD y ODD |
 | **v0.4** | Modo ayuda en producción, tours de novedades desde Cambios de BCDD, eventos PostHog | Onboarding y medición de fricción |
 | **v0.5** | Agente ingenuo: un LLM con navegador intenta la misión solo con el texto simple | Detectar textos o pantallas confusas antes del cliente |
 
@@ -1023,3 +1146,5 @@ Advertencias:
   · El contrato está en borrador: no ofrecer misiones al cliente todavía.
   · J-01 a J-04 usan datos propuestos por el agente: pedir ejemplos aprobados en BCDD.
 ```
+
+El informe real (`cvdd informe`, v0.3) tiene el formato de la sección 11.1.

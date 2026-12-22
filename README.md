@@ -122,7 +122,8 @@ npm run test:e2e      # J-01 in Playwright against the demo app
 ```
 docs/cvdd.md                    specification
 skills/cvdd/SKILL.md            agent skill
-skills/cvdd/scripts/cvdd.mjs    CLI (lint, sellar)
+skills/cvdd/scripts/cvdd.mjs    CLI (lint, sellar, informe)
+skills/cvdd/scripts/mision.mjs  client missions: preparar, sesion (with a local result receiver) and registrar, which write evidence, feedback or a «no cumple» report into cvdd/ (never overwriting, never touching bcdd/)
 skills/cvdd/scripts/lib/        rules source (contract or reglas.md), journey, YAML, seal and lint
 skills/cvdd/scripts/playwright/ Playwright runner and seeding guard
 ejemplos/distribuidora-norte/   example with BCDD: contract, journeys, demo app, seeding and Playwright config in cvdd/
