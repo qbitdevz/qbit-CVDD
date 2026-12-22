@@ -10,11 +10,34 @@ const esMapa = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const escaparRegExp = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const sangria = (linea) => linea.length - linea.trimStart().length;
 
+// Dónde empieza el comentario YAML de una línea (`#` al principio o tras un espacio, fuera de comillas), o su largo.
+// Una comilla solo abre un texto al principio de un valor (tras `:`, `{`, `[`, `,`, `-` o `?`).
+function inicioComentario(linea) {
+  let comilla = null;
+  let previo = '';
+  for (let i = 0; i < linea.length; i++) {
+    const c = linea[i];
+    if (comilla) {
+      if (comilla === '"' && c === '\\') i++;
+      else if (c === comilla) comilla = null;
+    } else if ((c === '"' || c === "'") && (previo === '' || ':{[,-?'.includes(previo))) {
+      comilla = c;
+    } else if (c === '#' && (i === 0 || /\s/.test(linea[i - 1]))) {
+      return i;
+    }
+    if (!/\s/.test(c)) previo = c;
+  }
+  return linea.length;
+}
+
 // Cambia el valor de `campo` en una línea: `campo: "de"` pasa a `campo: "a"`, con o sin comillas. Es el único
 // camino de reemplazo, tanto para el formato en línea como para el de bloque; devuelve null si la línea no lo tiene.
+// Solo mira el código de la línea: el texto de un comentario YAML (`# regla: sha256:…`) nunca cambia.
 function reemplazarValor(linea, campo, de, a) {
+  const fin = inicioComentario(linea);
+  const codigo = linea.slice(0, fin);
   const re = new RegExp(`(\\b${campo}\\s*:\\s*["']?)${escaparRegExp(de)}`);
-  return re.test(linea) ? linea.replace(re, (_, antes) => `${antes}${a}`) : null;
+  return re.test(codigo) ? codigo.replace(re, (_, antes) => `${antes}${a}`) + linea.slice(fin) : null;
 }
 
 // Reescribe solo los valores sha256 de `cambios` dentro del bloque `sello:`.

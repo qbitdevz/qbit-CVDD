@@ -207,3 +207,69 @@ test('S3: en línea, regla y ejemplo en la misma línea se reemplazan los dos', 
   assert.equal(r.code, 0);
   assert.equal(leer(dir, RUTA), journey.replace(VIEJO, sello(REGLA_NUEVA)).replace(sello(ej), sello(ej2)));
 });
+
+// --- S5b (cvdd-restantes): sellar nunca cambia el texto de un comentario YAML ---
+
+test('S3: otra RN con el mismo valor viejo y los comentarios no se tocan (en línea y bloque)', () => {
+  const R3 = 'Si el encargado rechaza un pedido, tiene que indicar el motivo y el vendedor lo recibe.';
+  const v = sello(R3);
+  for (const bloque of [
+    `sello:   # antes ${v}\n  # RN-02 tenía ${v}\n  RN-03: { regla: "${v}" }   # regla: ${v}\n  RN-02: { regla: "${v}" }\n`,
+    `sello:\n  RN-03:\n    regla: "${v}"   # ${v}\n  # regla: ${v}\n  RN-02:\n    # regla: ${v}\n    regla: "${v}"\n`,
+  ]) {
+    const journey = JOURNEY.replace('rn: [RN-02]', 'rn: [RN-02, RN-03]').replace(`sello:\n  RN-02: { regla: "${VIEJO}" }\n`, () => bloque);
+    const dir = proyecto({ contrato: contratoCambiado(), journey });
+    assert.equal(sellar('J-01', dir).code, 0);
+    const esperado = bloque.replace(/(RN-02: \{ regla: "|RN-02:\n    # regla: [^\n]*\n    regla: ")[^"]*/, (_, a) => a + sello(REGLA_NUEVA));
+    assert.equal(leer(dir, RUTA), journey.replace(bloque, () => esperado));
+  }
+});
+
+test('S5b: un comentario en la línea de la RN (formato en bloque) con el valor viejo no se reescribe; solo el valor de «regla:»', () => {
+  const journey = JOURNEY.replace(`  RN-02: { regla: "${VIEJO}" }`, `  RN-02:   # regla: ${VIEJO}\n    regla: "${VIEJO}"`);
+  const dir = proyecto({ contrato: contratoCambiado(), journey });
+  const r = sellar('J-01', dir);
+  assert.equal(r.stderr, '');
+  assert.equal(r.stdout, `J-01: sello actualizado (RN-02, regla: ${VIEJO} → ${sello(REGLA_NUEVA)}).\n`);
+  assert.equal(r.code, 0);
+  assert.equal(leer(dir, RUTA), journey.replace(`regla: "${VIEJO}"`, `regla: "${sello(REGLA_NUEVA)}"`));
+});
+
+test('S5b: el comentario con el valor viejo antes y después del valor (formato en bloque) tampoco cambia', () => {
+  const journey = JOURNEY.replace(
+    `  RN-02: { regla: "${VIEJO}" }`,
+    `  RN-02:   # ${VIEJO}\n    # regla: ${VIEJO}\n    regla: ${VIEJO}   # regla: ${VIEJO}\n    # regla: ${VIEJO}`,
+  );
+  const dir = proyecto({ contrato: contratoCambiado(), journey });
+  assert.equal(sellar('J-01', dir).code, 0);
+  assert.equal(leer(dir, RUTA), journey.replace(`    regla: ${VIEJO}   #`, `    regla: ${sello(REGLA_NUEVA)}   #`));
+});
+
+test('S5b: un «#» dentro de comillas no es un comentario; el comentario de después sí y queda igual', () => {
+  const raro = 'sha256:a #b';
+  for (const q of ['"', "'"]) {
+    const linea = `  RN-02: { regla: ${q}${raro}${q} }   # regla: ${q}${raro}${q}`;
+    const journey = JOURNEY.replace(`  RN-02: { regla: "${VIEJO}" }`, linea);
+    const dir = proyecto({ journey });
+    const r = sellar('J-01', dir);
+    assert.equal(r.stderr, '', linea);
+    assert.equal(r.code, 0, linea);
+    assert.equal(leer(dir, RUTA), journey.replace(`{ regla: ${q}${raro}${q} }`, `{ regla: ${q}${VIEJO}${q} }`), linea);
+  }
+});
+
+test('S5b: en línea, regla y ejemplo se reemplazan en el código y el comentario de la misma línea queda igual', () => {
+  const ej = 'Pide $80.000 → espera.';
+  const ej2 = 'Pide $90.000 → espera.';
+  const conEj = (e) => CONTRATO.replace('| ID | Regla | Estado | Fuente |\n|---|---|---|---|', '| ID | Regla | Ejemplo | Estado | Fuente |\n|---|---|---|---|---|')
+    .replace(/^\| (RN-\d+) \| (.*?) \| (Acordada|A confirmar) \|/gm, (_, id, regla, estado) => `| ${id} | ${regla} | ${id === 'RN-02' ? e : '—'} | ${estado} |`);
+  const contrato = conEj(ej2).replace(/Cuando un pedido .*? lo rechaza\./, REGLA_NUEVA);
+  const comentario = `# regla: ${VIEJO} ejemplo: ${sello(ej)}`;
+  const journey = JOURNEY.replace(`  RN-02: { regla: "${VIEJO}" }`, `  RN-02: { regla: "${VIEJO}", ejemplo: "${sello(ej)}" }   ${comentario}`);
+  const dir = proyecto({ contrato, journey });
+  assert.equal(sellar('J-01', dir).code, 0);
+  assert.equal(
+    leer(dir, RUTA),
+    journey.replace(`{ regla: "${VIEJO}", ejemplo: "${sello(ej)}" }`, `{ regla: "${sello(REGLA_NUEVA)}", ejemplo: "${sello(ej2)}" }`),
+  );
+});

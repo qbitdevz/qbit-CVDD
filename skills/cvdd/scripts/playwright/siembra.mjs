@@ -9,10 +9,13 @@
 //   · env CVDD_URL_PRODUCCION — comma/space separated URLs or hostnames;
 //   · option `produccion` (string or list) — the runner passes the `produccion:` key of cvdd.yaml.
 // Matching is by hostname (scheme, port, path, any trailing dots and case are ignored: http://x and
-// https://x:8443 are the same machine; «[::ffff:a.b.c.d]», the deprecated «[::a.b.c.d]» and NAT64 «[64:ff9b::a.b.c.d]» are read as the IPv4 a.b.c.d). URLs are read with the WHATWG parser, the same one fetch and page.goto use, so
-// «https:/host» and «https:\\host» are https://host here too. Fail closed: an environment that is
-// not loopback (localhost, 127.0.0.0/8, ::1, and ::ffff:127.x, ::127.x and 64:ff9b::127.x as 127.x) is refused when no production URL is declared at all,
-// and a declaration that is not a valid URL or hostname is an error, never an empty list.
+// https://x:8443 are the same machine; «[::ffff:a.b.c.d]», SIIT «[::ffff:0:a.b.c.d]», the deprecated «[::a.b.c.d]» and
+// NAT64 «[64:ff9b::a.b.c.d]» are read as the IPv4 a.b.c.d). URLs are read with the WHATWG parser, the same one fetch and
+// page.goto use, so «https:/host» and «https:\\host» are https://host here too. Fail closed: an environment that is
+// not loopback (localhost, 127.0.0.0/8, ::1, and ::ffff:127.x, ::ffff:0:127.x, ::127.x and 64:ff9b::127.x as 127.x) is
+// refused when no production URL is declared at all, and a declaration that is not a valid URL or hostname is an
+// error, never an empty list. A declaration inside 0.0.0.0/8 («0.0.0.5», «[::0.0.0.5]», «[64:ff9b::5]») is not a
+// reachable machine: it is invalid too, so it refuses every environment instead of silently matching none.
 import { pathToFileURL } from 'node:url';
 import { isAbsolute } from 'node:path';
 
@@ -33,17 +36,23 @@ function aLista(v) {
 }
 
 // Canonical host: lower case, no trailing dots (any number), and IPv6 forms that embed an IPv4 read as that IPv4:
-// IPv4-mapped («::ffff:a.b.c.d»), the deprecated IPv4-compatible («::a.b.c.d») and the NAT64 well-known prefix
-// («64:ff9b::/96»). The WHATWG parser writes «[::ffff:127.0.0.1]» as «[::ffff:7f00:1]», «[::127.0.0.1]» as
-// «[::7f00:1]» and «[64:ff9b::127.0.0.1]» as «[64:ff9b::7f00:1]»; all of them reach 127.0.0.1.
-// «[::1]» and «[::]» are not IPv4 in disguise: they stay as they are (the prefix «::» needs both 16-bit groups).
+// IPv4-mapped («::ffff:a.b.c.d»), SIIT («::ffff:0:a.b.c.d»), the deprecated IPv4-compatible («::a.b.c.d») and the
+// NAT64 well-known prefix («64:ff9b::/96»). The WHATWG parser writes «[::ffff:127.0.0.1]» as «[::ffff:7f00:1]»,
+// «[::ffff:0:127.0.0.1]» as «[::ffff:0:7f00:1]», «[::127.0.0.1]» as «[::7f00:1]» and «[64:ff9b::127.0.0.1]» as
+// «[64:ff9b::7f00:1]»; all of them reach 127.0.0.1. It drops the zero group of a small compatible address:
+// «[::0.0.0.5]» is «[::5]» (0.0.0.5).
+// «[::1]» and «[::]» are not IPv4 in disguise: they stay as they are (a lone group «::X» is read only from 2 up).
 const HEX = '[0-9a-f]{1,4}';
 const PUNTEADO = '\\d{1,3}(?:\\.\\d{1,3}){3}';
 const RE_IPV4_EMBEBIDA = [
   // «::ffff:» and «::» (compatible) take two groups; NAT64 may drop leading zero groups («64:ff9b::1»).
   new RegExp(`^\\[(?:::ffff:|::)(?:(${HEX}):(${HEX})|(${PUNTEADO}))\\]$`),
   new RegExp(`^\\[64:ff9b::(?:(?:(${HEX}):)?(${HEX})|(${PUNTEADO}))\\]$`),
+  // SIIT: «::ffff:0:» plus the IPv4 (two hex groups, or dotted).
+  new RegExp(`^\\[::ffff:0:(?:(${HEX}):(${HEX})|(${PUNTEADO}))\\]$`),
 ];
+// A lone group («[::5]» is «[::0.0.0.5]»): 0.0.x.y, from 2 up; «[::1]» (loopback) and «[::]» stay as they are.
+const RE_GRUPO_SOLO = new RegExp(`^\\[::(${HEX})\\]$`);
 
 function limpiar(h) {
   const host = h.toLowerCase().replace(/\.+$/, '');
@@ -54,6 +63,9 @@ function limpiar(h) {
     const n = (parseInt(m[1] ?? '0', 16) << 16) | parseInt(m[2], 16);
     return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
   }
+  const solo = RE_GRUPO_SOLO.exec(host);
+  const g = solo ? parseInt(solo[1], 16) : 0;
+  if (g > 1) return `0.0.${g >> 8}.${g & 255}`;
   return host;
 }
 
@@ -86,8 +98,9 @@ const hostDe = (texto) => analizar(texto)?.host ?? null;
 // «_»), an IP or localhost. A single word is accepted only when written as a full http(s) URL
 // («http://app-prod:3000», «https://intranet»); bare («yes», «prod», «garbage») it is a configuration
 // mistake, and so is a host the URL parser tolerates but DNS does not («a.example;https» from a list
-// joined with «;»).
+// joined with «;»). An address inside 0.0.0.0/8 is no reachable machine either: invalid, fail closed.
 function declarable({ host, esquema }) {
+  if (/^0(?:\.\d{1,3}){3}$/.test(host)) return false; // 0.0.0.0/8 (also «[::5]», «[64:ff9b::5]»): not a reachable machine
   if (host === 'localhost' || /^\[[0-9a-f:.]+\]$/.test(host)) return true;
   if (/^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/.test(host)) return true;
   return esquema && /^[a-z0-9_-]+$/.test(host);

@@ -106,3 +106,87 @@ test('S4: «[::1]» y «[::]» se comportan como antes', () => {
   no('http://[::]:4173', '[::]');
   si('http://[::1]:4173', '[::]');
 });
+
+// --- cvdd-restantes S5 ---
+
+// Verifier regression tests. Adjusted for (c): SIIT «::ffff:0:» is now read as its IPv4, so «[::ffff:0:a00:5]»
+// moved from the «not IPv4» list to «IPv4» (declared 10.0.0.5 refuses it), and «[::ffff:0:7f00:1]» (loopback) moved
+// from «refused with nothing declared» to «allowed with nothing declared».
+test('S4: prefijos vecinos de NAT64 y SIIT no se leen como IPv4 (como antes)', () => {
+  for (const e of ['http://[64:ff9b:1::a00:5]', 'http://[64:ff9a::a00:5]', 'http://[64:ff9b::1:a00:5]', 'http://[::1:a00:5]', 'http://[1::a00:5]']) {
+    si(e, 'http://10.0.0.5');
+    no(e, undefined);
+  }
+  no('http://[::ffff:0:a00:5]', 'http://10.0.0.5');
+  no('http://[::ffff:0:a00:5]', undefined);
+  for (const e of ['http://[64:ff9b:1::7f00:1]', 'http://[64:ff9a::7f00:1]']) no(e, undefined);
+  si('http://[::ffff:0:7f00:1]', undefined);
+});
+test('S4: formas con ceros a la izquierda y mayúsculas', () => {
+  for (const e of ['http://[0:0:0:0:0:0:a00:5]', 'http://[0000:0000::0a00:0005]', 'http://[0064:ff9b:0000::a00:5]', 'http://[64:FF9B::A00:5]']) no(e, 'http://10.0.0.5:8080');
+  si('http://[::0.0.0.1]', undefined);
+  no('http://[::0.0.0.1]', '[::1]');
+});
+
+// (a) A production declaration inside 0.0.0.0/8 is not a reachable machine: invalid, fail closed for every environment.
+test('S5a: una declaración de producción dentro de 0.0.0.0/8 es inválida y niega todos los entornos', () => {
+  const DECLARACIONES = [
+    '0.0.0.5', 'http://0.0.0.5:8080', '0.0.0.0', '0', 'http://0.255.255.255',
+    '[::0.0.0.5]', '[::5]', 'http://[::5]:3000', '[::ff:ffff]', '[::ffff:0.0.0.5]', '[::ffff:0:5]', '[::ffff:0:0]',
+    '[64:ff9b::5]', '[64:ff9b::0.0.0.5]', '[64:ff9b::a:5]', '[64:ff9b::ff:ffff]',
+    '[::ffff:0:0:5]', '[::ffff:0:0:0]',
+  ];
+  for (const p of DECLARACIONES) {
+    for (const e of ['https://staging.example.com', 'http://localhost:4173', 'http://127.0.0.1:4173', 'http://[::1]:4173', 'http://10.0.0.5', 'http://0.0.0.5']) no(e, p);
+    no('http://[::0.0.0.5]', p);
+    no('http://[64:ff9b::5]', p);
+  }
+  no('https://staging.example.com', ['https://pedidos.example.com', '0.0.0.5']);
+});
+
+test('S5a: un entorno dentro de 0.0.0.0/8 se sigue negando sin declaración', () => {
+  for (const e of ['http://0.0.0.5', 'http://0.0.0.0:4173', 'http://[::0.0.0.5]', 'http://[::5]', 'http://[64:ff9b::5]', 'http://[::ffff:0.0.0.5]']) no(e, undefined);
+});
+
+test('S5a: lo vecino de 0.0.0.0/8 sigue siendo una declaración válida', () => {
+  si('https://staging.example.com', ['1.0.0.5', '[64:ff9b::100:5]', '[::100:5]', '[::1:0:5]', '[2001:db8::5]', '[::1]', '[::]']);
+  si('http://[::0.0.0.5]', ['1.0.0.5']);
+  no('http://[::1.0.0.5]', '1.0.0.5');
+  no('http://1.0.0.5', '[::100:5]');
+  si('http://[::]:4173', '[::1]');
+  no('http://[::1]:4173', '[::1]');
+});
+
+// (c) SIIT «::ffff:0:a.b.c.d» («::ffff:0:a00:5» as the WHATWG parser writes it) is its embedded IPv4, like «::ffff:».
+test('S5c: SIIT «::ffff:0:» es la misma máquina que el IPv4 declarado (y al revés)', () => {
+  for (const e of ['http://[::ffff:0:10.0.0.5]', 'http://[::ffff:0:a00:5]', 'http://[::FFFF:0:A00:5]', 'http://[0:0:0:0:ffff:0:a00:5]']) {
+    no(e, 'http://10.0.0.5:8080');
+    no(e, '10.0.0.5');
+    no(e, undefined);
+    si(e, 'https://pedidos.example.com');
+  }
+  no('http://10.0.0.5', '[::ffff:0:10.0.0.5]');
+  no('http://10.0.0.5', 'http://[::ffff:0:a00:5]');
+  no('http://[::ffff:10.0.0.5]', '[::ffff:0:a00:5]');
+  no('http://[64:ff9b::a00:5]', '[::ffff:0:a00:5]');
+  no('http://[::ffff:0:a00:5]', '[64:ff9b::10.0.0.5]');
+  si('http://10.0.0.6', '[::ffff:0:a00:5]');
+  si('https://staging.example.com', ['[::ffff:0:10.0.0.5]', '[::ffff:0:a00:5]']);
+});
+
+test('S5c: SIIT que embebe 127.x vale como entorno local sin declaración y como la máquina 127.x con declaración', () => {
+  for (const e of ['http://[::ffff:0:127.0.0.1]:4173', 'http://[::ffff:0:7f00:1]:4173', 'http://[::FFFF:0:7F00:1]']) {
+    si(e, undefined);
+    no(e, 'http://127.0.0.1:4173');
+  }
+  si('http://[::ffff:0:127.255.255.254]', undefined);
+  no('http://127.0.0.1:4173', '[::ffff:0:7f00:1]');
+});
+
+test('S5c: los prefijos vecinos de SIIT no cambian', () => {
+  for (const e of ['http://[::ffff:1:a00:5]', 'http://[::ffff:0:0:a00:5]', 'http://[::fffe:0:a00:5]', 'http://[1::ffff:0:a00:5]', 'http://[::ffff:0:1:a00:5]', 'http://[::ffff:0:a00:5:1]']) {
+    si(e, 'http://10.0.0.5');
+    no(e, undefined);
+  }
+  for (const e of ['http://[::ffff:1:7f00:1]', 'http://[::ffff:0:0:7f00:1]', 'http://[::fffe:0:7f00:1]']) no(e, undefined);
+});
