@@ -5,7 +5,7 @@
 // §8.1: una misión termina siempre en uno de estos tres resultados.
 export const RESULTADOS = ['aprobada', 'no_cumple', 'no_es_lo_que_quiero'];
 
-const MAX_VISTO = 500;
+export const MAX_VISTO = 500;
 
 export function escaparHtml(texto) {
   return String(texto).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

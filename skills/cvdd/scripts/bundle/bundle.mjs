@@ -55,9 +55,9 @@ export function entradaJourney(journey, modo) {
   };
 }
 
-// → { ok, problemas } y, si todo es válido, `bundle` con { cvdd, modo, build, journeys } y, en `validacion`, `entorno`: el
-// entorno para el que se compiló (staging…), que la misión copia al resultado para la evidencia (docs/cvdd.md §8.2).
-export function construirBundle(raiz, { modo, build = null, entorno = null } = {}) {
+// Los journeys del proyecto, validados, en la forma que lleva el bundle del modo: → { ok, problemas } y, si todo es válido, `journeys`.
+// No hace falta un entorno ni un build: es lo que usa `mision.mjs preparar` para saber qué misiones hay y su huella.
+export function construirJourneys(raiz, { modo } = {}) {
   if (!MODOS_BUNDLE.includes(modo)) throw new Error(`el bundle se arma para ${MODOS_BUNDLE.join(' o ')}, no para «${modo}»`);
   const { config, problemas: deConfig } = cargarConfig(raiz);
   const problemas = deConfig.map((p) => `${p.archivo}: ${p.mensaje}`);
@@ -69,5 +69,18 @@ export function construirBundle(raiz, { modo, build = null, entorno = null } = {
     .map((e) => e.journey)
     .filter((j) => j.modos.includes('ayuda') || (modo === 'validacion' && j.modos.includes('mision')))
     .map((j) => entradaJourney(j, modo));
-  return { ok: true, problemas, bundle: { cvdd: 1, modo, build, ...(modo === 'validacion' ? { entorno } : {}), journeys } };
+  return { ok: true, problemas, journeys };
+}
+
+// → { ok, problemas } y, si todo es válido, `bundle` con { cvdd, modo, build, journeys } y, en `validacion`, `entorno`: el
+// entorno para el que se compiló (staging…), que la misión copia al resultado para la evidencia (docs/cvdd.md §8.2). Un bundle
+// de `validacion` sin entorno (ausente, null, vacío o que no es texto) no se arma: la evidencia no diría dónde se probó.
+export function construirBundle(raiz, { modo, build = null, entorno = null } = {}) {
+  if (!MODOS_BUNDLE.includes(modo)) throw new Error(`el bundle se arma para ${MODOS_BUNDLE.join(' o ')}, no para «${modo}»`);
+  if (modo === 'validacion' && !(typeof entorno === 'string' && entorno.trim() !== '')) {
+    return { ok: false, problemas: ['el bundle de validacion necesita el entorno para el que se compila (por ejemplo staging): sin él la evidencia no dice dónde se probó.'] };
+  }
+  const r = construirJourneys(raiz, { modo });
+  if (!r.ok) return { ok: false, problemas: r.problemas };
+  return { ok: true, problemas: r.problemas, bundle: { cvdd: 1, modo, build, ...(modo === 'validacion' ? { entorno } : {}), journeys: r.journeys } };
 }

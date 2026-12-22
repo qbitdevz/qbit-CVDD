@@ -97,11 +97,12 @@ export function cvdd({ raiz = process.cwd(), modo, build, entorno, esProduccion 
       return null;
     },
 
-    // El build de misión deja constancia de qué se ofrece: `cvdd/misiones.json` (lo lee `mision.mjs preparar --dist`).
+    // El build de misión deja constancia de qué se ofrece y para qué entorno se compiló: `cvdd/misiones.json` (lo lee
+    // `mision.mjs preparar --dist`, y la sesión compara con él el entorno de cada resultado).
     generateBundle() {
       if (efectivo !== 'validacion' || !bundle) return;
       const misiones = bundle.journeys.filter((j) => j.modos.includes('mision')).map(({ id, huella }) => ({ id, huella }));
-      this.emitFile({ type: 'asset', fileName: 'cvdd/misiones.json', source: `${JSON.stringify({ cvdd: 1, modo: efectivo, build: bundle.build, journeys: misiones }, null, 2)}\n` });
+      this.emitFile({ type: 'asset', fileName: 'cvdd/misiones.json', source: `${JSON.stringify({ cvdd: 1, modo: efectivo, build: bundle.build, entorno: bundle.entorno, journeys: misiones }, null, 2)}\n` });
     },
   };
 }
