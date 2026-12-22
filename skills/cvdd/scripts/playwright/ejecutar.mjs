@@ -1,19 +1,15 @@
 // Runner sequence for one journey, without Playwright so it can be tested with node --test:
 //   guard (environment and baseURL) → adapter → guard on the adapter's `acceso` → navigation URL
-//   (guarded, same origin) → journey steps and checks → cleanup of the ephemeral tenant.
+//   (guarded) → journey steps and checks → cleanup of the ephemeral tenant.
 // docs/cvdd.md §7.2: the runner never runs against production, with or without a seeding adapter.
 import { cargarAdaptador, verificarNoProduccion } from './siembra.mjs';
-import { problemasPlan, urlInicio } from './traducir.mjs';
+import { accesoAbsoluto, problemasPlan, urlInicio } from './traducir.mjs';
 
-// Absolute URL the browser opens. It is checked here, the one place that knows the final address:
-// the guard sees it as the browser would, and it has to stay on the origin of `acceso` (or, without an
-// adapter, of the environment) so a `ruta` can never take the journey to another host.
+// Absolute URL the browser opens. It is checked here, the one place that knows the final address: the
+// guard sees it as the browser would. It always stays on the origin of `acceso` (or, without an adapter,
+// of the environment) because `rutaDelSitio` (traducir.mjs) cuts every `ruta` down to a path of the site.
 export function urlDeNavegacion({ ruta, acceso, base, produccion, env }) {
-  const origen = acceso ?? base;
-  const url = new URL(urlInicio(ruta, acceso), origen).href;
-  if (new URL(url).origin !== new URL(origen).origin) {
-    throw new Error(`la ruta «${ruta}» saca al navegador del entorno (${new URL(origen).origin}).`);
-  }
+  const url = new URL(urlInicio(ruta, acceso), acceso ?? base).href;
   verificarNoProduccion(url, { produccion, env });
   return url;
 }
@@ -39,7 +35,10 @@ export async function ejecutarJourney({
   const sesion = siembra ? await siembra.crear(journey) : null;
   let fallo = null;
   try {
-    if (sesion) verificarNoProduccion(sesion.acceso, { produccion, env });
+    if (sesion) {
+      accesoAbsoluto(sesion.acceso); // a clear message before the guard reads it as an invalid environment
+      verificarNoProduccion(sesion.acceso, { produccion, env });
+    }
     await abrir(urlDeNavegacion({ ruta: plan.ruta, acceso: sesion?.acceso, base: baseURL ?? entorno, produccion, env }));
     await recorrer();
   } catch (e) {

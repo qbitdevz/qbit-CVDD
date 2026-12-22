@@ -4,6 +4,7 @@
 //   Section "Requisitos":         ID, Requisito, Estado, ..., Reglas (BCDD contract only).
 //   Section "Cambios":            cvdd/reglas.md only, read tolerantly (any lines under the heading).
 import { readFileSync } from 'node:fs';
+import { normalizar as norm } from './sello.mjs';
 
 export class ContratoError extends Error {
   constructor(mensaje) {
@@ -12,10 +13,9 @@ export class ContratoError extends Error {
   }
 }
 
-// Lowercase, no accents, trimmed: used to compare headers and estados.
-export function norm(texto) {
-  return String(texto).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-}
+// Lowercase, no accents, trimmed: used to compare headers and estados. Same function as the seal's (sello.mjs),
+// so the two can never drift apart.
+export { norm };
 
 const ID_RN = /(?:[A-Z]{2,}-)?RN-\d+/g;
 const SIN_VALOR = /^[—–-]*$/;

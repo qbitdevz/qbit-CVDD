@@ -97,6 +97,21 @@ test('urlInicio: un acceso que no es URL absoluta falla con mensaje claro', () =
   assert.throws(() => urlInicio('/', '/?tenant=1'), /no es una URL absoluta/);
 });
 
+test('S5: ninguna combinación de caracteres hostiles saca la URL del origen del acceso (garantía de rutaDelSitio)', () => {
+  const alfabeto = ['/', '\\', '\t', '\n', ' ', '\u0001', '\u007f', '.', '@', ':', '#', '?', 'a', '[', '。'];
+  const bases = ['http://127.0.0.1:4173/?tenant=1', 'https://a.example.com/x'];
+  const recorrer = (largo, prefijo = '') => {
+    if (largo === 0) {
+      for (const b of bases) {
+        assert.equal(new URL(urlInicio(prefijo, b)).origin, new URL(b).origin, JSON.stringify(prefijo));
+      }
+      return;
+    }
+    for (const c of alfabeto) recorrer(largo - 1, prefijo + c);
+  };
+  for (const largo of [1, 2, 3, 4]) recorrer(largo);
+});
+
 test('urlInicio: una ruta con // o \\ no cambia de host (decisión: se neutraliza, no se lanza)', () => {
   const acceso = 'http://127.0.0.1:4173/?tenant=x';
   const casos = {

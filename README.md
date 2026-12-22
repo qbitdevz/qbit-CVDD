@@ -42,7 +42,7 @@ CVDD writes only inside `cvdd/`, plus the `data-cvdd-id` anchors in your interfa
 bcdd/contrato.md               # with BCDD: the contract CVDD reads (never writes)
 cvdd/cvdd.yaml                 # fuente, roles, code folder, sin_mision, produccion
 cvdd/reglas.md                 # alone (tipo: propia): the rules, same table as BCDD section 3
-cvdd/journeys/<rol>/J-NN.yaml  # one journey per file
+cvdd/journeys/<rol>/J-NN.yaml  # one journey per file (.yml is read too)
 cvdd/siembra.mjs               # seeding adapter (recommended location)
 cvdd/playwright.config.mjs     # Playwright config (recommended location)
 ```
@@ -52,7 +52,8 @@ fuente: { tipo: bcdd, contrato: bcdd/contrato.md }   # with BCDD
 fuente: { tipo: propia, reglas: cvdd/reglas.md }     # alone
 ```
 
-Mark the screen elements a journey uses with `data-cvdd-id="<ancla>"`. `test-results/` and
+Mark the screen elements a journey uses with `data-cvdd-id="<ancla>"` (unreadable entries such as broken
+symlinks are skipped while searching). `test-results/` and
 `playwright-report/` are Playwright output: keep them out of git.
 
 Moving from alone to BCDD keeps the rule IDs and the seals: BCDD Adopt reads `cvdd/reglas.md` as its
@@ -77,6 +78,8 @@ node skills/cvdd/scripts/cvdd.mjs sellar J-01 [project folder]
 ```
 
 A person runs this after reviewing an expired journey against the new rule. The agent never does.
+It stops with exit code 1, writing nothing, when `cvdd.yaml` has problems (the same ones `lint` reports);
+`J-NN` has two digits or more.
 
 ### Playwright
 

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ProduccionError } from '../../scripts/playwright/siembra.mjs';
-import { ejecutarJourney } from '../../scripts/playwright/ejecutar.mjs';
+import { ejecutarJourney, urlDeNavegacion } from '../../scripts/playwright/ejecutar.mjs';
 import { traducirJourney } from '../../scripts/playwright/traducir.mjs';
 
 const E = {};
@@ -76,6 +76,28 @@ test('S6: un acceso que no es una URL absoluta falla y el espacio se descarta', 
   const m = montar({ acceso: '/?tenant=1' });
   await assert.rejects(ejecutarJourney(m.base), /acceso|URL/);
   assert.deepEqual(m.registro, ['cargar', 'crear', 'descartar:t1']);
+});
+
+test('S5: un acceso no absoluto da el mensaje claro de «no es una URL absoluta», no el de la guarda', async () => {
+  for (const acceso of ['/?tenant=1', 'pedidos/?tenant=1', '']) {
+    const m = montar({ acceso });
+    await assert.rejects(ejecutarJourney(m.base), (e) => {
+      assert.equal(e.name, 'Error', acceso);
+      assert.equal(e.message, `el acceso devuelto por la siembra no es una URL absoluta: «${acceso}»`);
+      return true;
+    }, acceso);
+    assert.deepEqual(m.registro, ['cargar', 'crear', 'descartar:t1'], acceso);
+  }
+});
+
+test('S5: ninguna ruta hostil saca la URL de navegación del origen (la garantía es rutaDelSitio)', async () => {
+  const rutas = ['//otro.example.com/', '/\\otro.example.com/', '\\\\otro.example.com', '/\t/otro.example.com', '///x', 'http://otro.example.com/', '/@otro.example.com', '/..//otro.example.com'];
+  for (const ruta of rutas) {
+    for (const acceso of [undefined, 'http://127.0.0.1:4173/?tenant=1']) {
+      const url = urlDeNavegacion({ ruta, acceso, base: LOCAL, produccion: PROD, env: E });
+      assert.equal(new URL(url).origin, LOCAL, `${JSON.stringify(ruta)} ${acceso}`);
+    }
+  }
 });
 
 test('S6: una ruta con // o /\\ no saca al navegador del entorno (con y sin adaptador)', async () => {

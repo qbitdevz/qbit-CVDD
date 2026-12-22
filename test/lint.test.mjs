@@ -1,6 +1,8 @@
 // `cvdd lint` (docs/cvdd.md §11.3, §9): una prueba por regla, siempre a través de la CLI.
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { symlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { sello } from '../skills/cvdd/scripts/lib/sello.mjs';
 import {
   ANCLAS, CABECERA, CONFIG, CONTRATO, CONTRATO_EJEMPLO, JOURNEY, RAIZ,
@@ -346,6 +348,118 @@ describe('advertencias (exit 0)', () => {
   });
 });
 
+describe('journeys y configuración inválidos (pendientes S3)', () => {
+  const JOURNEY_ENCARGADO = JOURNEY.replace('rol: vendedor', 'rol: encargado');
+
+  test('un id de journey repetido es un error en el segundo archivo', () => {
+    const dir = proyecto({ extra: { 'cvdd/journeys/encargado/J-01.yaml': JOURNEY_ENCARGADO } });
+    esperar(lint(dir), {
+      code: 1,
+      stdout: salida({
+        cabecera: CABECERA.replace('1 journey', '2 journeys'),
+        errores: ['J-01: el id J-01 está repetido (también en cvdd/journeys/encargado/J-01.yaml).'],
+        avisos: [AVISO(), AVISO()],
+      }),
+    });
+  });
+
+  test('un rol que no está en cvdd.yaml es un error', () => {
+    esperar(lint(proyecto({ journey: reemplazar(JOURNEY, 'rol: vendedor', 'rol: gerente') })), {
+      code: 1,
+      stdout: salida({ errores: ['J-01: el rol «gerente» no está en cvdd.yaml (vendedor, encargado).'] }),
+    });
+  });
+
+  test('«codigo» absoluto o con «..» es un error y se busca en todo el proyecto', () => {
+    for (const codigo of ['/etc', '../afuera', 'app/../../x', '[app, /etc]', '"a\\\\..\\\\b"']) {
+      const config = reemplazar(CONFIG, 'codigo: app', `codigo: ${codigo}`);
+      esperar(lint(proyecto({ config })), {
+        code: 1,
+        stdout: salida({ errores: ['cvdd/cvdd.yaml: el campo «codigo» de cvdd.yaml tiene que ser una carpeta (o lista de carpetas) relativa al proyecto.'] }),
+      });
+    }
+  });
+
+  test('«limites» inválido: no es un mapa o un valor no es número', () => {
+    const casos = [
+      ['limites: 5', 'J-01: limites tiene que ser un mapa (tiempo_maximo_s, errores_tolerados).'],
+      ['limites: { tiempo_maximo_s: rápido }', 'J-01: limites.tiempo_maximo_s tiene que ser un número.'],
+      ['limites: { errores_tolerados: "1" }', 'J-01: limites.errores_tolerados tiene que ser un número.'],
+    ];
+    for (const [linea, error] of casos) {
+      esperar(lint(proyecto({ journey: reemplazar(JOURNEY, 'datos_origen:', `${linea}\ndatos_origen:`) })), { code: 1, stdout: salida({ errores: [error] }) });
+    }
+    esperar(lint(proyecto({ journey: reemplazar(JOURNEY, 'datos_origen:', 'limites: { tiempo_maximo_s: 30, errores_tolerados: 0 }\ndatos_origen:') })), { code: 0, stdout: salida() });
+  });
+
+  test('«modos» inválido: lista vacía, no es lista o un modo desconocido', () => {
+    const casos = [
+      ['modos: []', 'J-01: modos tiene que ser una lista (test, mision, ayuda).'],
+      ['modos: test', 'J-01: modos tiene que ser una lista (test, mision, ayuda).'],
+      ['modos: [test, nada]', 'J-01: modos: «nada» inválido (test, mision, ayuda).'],
+    ];
+    for (const [linea, error] of casos) {
+      esperar(lint(proyecto({ journey: reemplazar(JOURNEY, 'datos_origen:', `${linea}\ndatos_origen:`) })), { code: 1, stdout: salida({ errores: [error] }) });
+    }
+    esperar(lint(proyecto({ journey: reemplazar(JOURNEY, 'datos_origen:', 'modos: [test, ayuda]\ndatos_origen:') })), { code: 0, stdout: salida() });
+  });
+
+  test('un journey .yml se carga igual que uno .yaml (y cuenta)', () => {
+    esperar(lint(proyecto({ journey: null, extra: { 'cvdd/journeys/vendedor/J-01.yml': JOURNEY } })), { code: 0, stdout: salida() });
+  });
+
+  test('un .yml con un id ya usado por un .yaml se detecta como repetido', () => {
+    const dir = proyecto({ extra: { 'cvdd/journeys/vendedor/J-01b.yml': JOURNEY } });
+    esperar(lint(dir), {
+      code: 1,
+      stdout: salida({
+        cabecera: CABECERA.replace('1 journey', '2 journeys'),
+        errores: ['J-01: el id J-01 está repetido (también en cvdd/journeys/vendedor/J-01.yaml).'],
+        avisos: [AVISO(), AVISO()],
+      }),
+    });
+  });
+});
+
+describe('entradas ilegibles no cortan el lint (pendientes S1)', () => {
+  const enlazar = (dir, destino, rel) => symlinkSync(destino, join(dir, rel));
+
+  test('un symlink roto o en bucle dentro del código se ignora', () => {
+    const dir = proyecto();
+    enlazar(dir, 'no-existe', 'app/roto.html');
+    enlazar(dir, 'bucle', 'app/bucle');
+    enlazar(dir, '.', 'app/yo');
+    esperar(lint(dir), { code: 0, stdout: salida() });
+  });
+
+  test('con «codigo» por defecto (todo el proyecto) también se ignoran', () => {
+    const dir = proyecto({ config: CONFIG.replace('codigo: app\n', '') });
+    enlazar(dir, 'no-existe', 'roto.js');
+    enlazar(dir, 'bucle', 'bucle');
+    enlazar(dir, '.', 'app/raiz');
+    esperar(lint(dir), { code: 0, stdout: salida() });
+  });
+
+  test('un symlink roto o en bucle bajo cvdd/journeys se ignora', () => {
+    const dir = proyecto();
+    enlazar(dir, 'no-existe', 'cvdd/journeys/fantasma');
+    enlazar(dir, 'lazo', 'cvdd/journeys/lazo');
+    esperar(lint(dir), { code: 0, stdout: salida() });
+  });
+
+  test('un symlink roto con nombre .yaml se informa como error de lectura, sin romper', () => {
+    const dir = proyecto();
+    enlazar(dir, 'no-existe', 'cvdd/journeys/vendedor/J-02.yaml');
+    esperar(lint(dir), {
+      code: 1,
+      stdout: salida({
+        cabecera: CABECERA.replace('1 journey', '2 journeys'),
+        errores: ['cvdd/journeys/vendedor/J-02.yaml: no se pudo leer el archivo.'],
+      }),
+    });
+  });
+});
+
 describe('uso de la CLI', () => {
   test('sin comando muestra el uso y sale con 2', () => {
     const r = cvdd([], RAIZ);
@@ -359,5 +473,17 @@ describe('uso de la CLI', () => {
     assert.equal(r.code, 2);
     assert.equal(r.stdout, '');
     assert.equal(r.stderr, 'Comando desconocido: «borrar».\nUso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n');
+  });
+});
+
+describe('ID de journey: un solo patrón (pendientes S4)', () => {
+  test('un id J-1 (un dígito) es inválido y el error se nombra por archivo', () => {
+    esperar(lint(proyecto({ journey: reemplazar(JOURNEY, 'id: J-01', 'id: J-1') })), {
+      code: 1,
+      stdout: salida({
+        errores: ['cvdd/journeys/vendedor/J-01.yaml: id «J-1» inválido (formato J-NN).'],
+        avisos: ['cvdd/journeys/vendedor/J-01.yaml: usa datos propuestos por el agente; pedir ejemplos aprobados en BCDD.'],
+      }),
+    });
   });
 });

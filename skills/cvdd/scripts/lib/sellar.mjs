@@ -6,6 +6,8 @@ import { cargarConfig, cargarJourneys } from './journey.mjs';
 import { sellosDeRN } from './sello.mjs';
 
 const esMapa = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+// Un sello guardado a mano puede tener cualquier texto: se busca tal cual, nunca como patrón.
+const escaparRegExp = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const sangria = (linea) => linea.length - linea.trimStart().length;
 
 // Reescribe solo los valores sha256 de `cambios` dentro del bloque `sello:`.
@@ -28,7 +30,7 @@ function reescribir(texto, cambios) {
     if (m[1].length === sangriaRn) rnActual = m[3];
     for (const c of cambios) {
       if (m[1].length === sangriaRn && c.rn === rnActual) {
-        const re = new RegExp(`(\\b${c.campo}\\s*:\\s*["']?)${c.de}`);
+        const re = new RegExp(`(\\b${c.campo}\\s*:\\s*["']?)${escaparRegExp(c.de)}`);
         if (re.test(l)) {
           lineas[i] = l.replace(re, `$1${c.a}`);
           pendientes.delete(`${c.rn}/${c.campo}`);
@@ -46,7 +48,8 @@ function reescribir(texto, cambios) {
 export function sellar(raiz, id) {
   const falla = (stderr) => ({ codigo: 1, stderr: `${stderr}\n` });
   const { config, problemas } = cargarConfig(raiz);
-  if (!config) return falla(problemas.map((p) => `${p.archivo}: ${p.mensaje}`).join('\n'));
+  // Con problemas de configuración (falte algo o esté mal, aunque haya una fuente usable) no se sella nada.
+  if (!config || problemas.length) return falla(problemas.map((p) => `${p.archivo}: ${p.mensaje}`).join('\n'));
 
   const cargada = cargarFuente(raiz, config);
   if (cargada.problema) return falla(`${cargada.problema.archivo}: ${cargada.problema.mensaje}.`);

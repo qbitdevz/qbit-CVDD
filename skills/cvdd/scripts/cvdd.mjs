@@ -6,6 +6,7 @@
 // 2 = uso incorrecto. La carpeta por defecto es la actual (la que contiene cvdd/ y bcdd/).
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { RE_ID_JOURNEY } from './lib/journey.mjs';
 import { formatear, lintProyecto } from './lib/lint.mjs';
 import { sellar } from './lib/sellar.mjs';
 
@@ -36,7 +37,7 @@ if (cmd === '-h' || cmd === '--help') {
   process.exitCode = res.errores.length ? 1 : 0;
 } else if (cmd === 'sellar') {
   const [id, dir, ...resto] = args;
-  if (!id || !/^J-\d+$/.test(id) || resto.length || dir?.startsWith('-')) usoIncorrecto();
+  if (!id || !RE_ID_JOURNEY.test(id) || resto.length || dir?.startsWith('-')) usoIncorrecto();
   const r = sellar(carpeta(dir), id);
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);

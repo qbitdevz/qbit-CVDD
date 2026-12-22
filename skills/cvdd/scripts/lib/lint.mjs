@@ -3,7 +3,7 @@
 import { buscarAnclas } from './anclas.mjs';
 import { norm } from './contrato.mjs';
 import { cargarFuente } from './fuente.mjs';
-import { cargarConfig, cargarJourneys, RUTA_CONFIG } from './journey.mjs';
+import { cargarConfig, cargarJourneys, RE_ID_JOURNEY, RUTA_CONFIG } from './journey.mjs';
 import { sellosDeRN } from './sello.mjs';
 import { revisarTexto } from './textos.mjs';
 
@@ -67,7 +67,7 @@ export function lintProyecto(raiz) {
       for (const p of entrada.problemas) E(entrada.archivo, punto(p.mensaje));
       continue;
     }
-    const id = typeof j.id === 'string' && /^J-\d+$/.test(j.id) ? j.id : entrada.archivo;
+    const id = typeof j.id === 'string' && RE_ID_JOURNEY.test(j.id) ? j.id : entrada.archivo;
     const E_ = (mensaje) => E(id, mensaje);
     const Eaqui = (donde, mensaje) => E(`${id}, ${donde}`, mensaje);
 
