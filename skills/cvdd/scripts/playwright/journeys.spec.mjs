@@ -7,11 +7,16 @@
 //                        (default: `siembra` of cvdd.yaml, relative to the root)
 //   CVDD_ENTORNO         URL the adapter seeds (default: Playwright baseURL)
 //   CVDD_URL_PRODUCCION  production URL(s); no journey runs against them, with or without an adapter
+//   CVDD_BUILD           id of the build under test (default: the git commit); recorded with every run (docs/cvdd.md §7.1)
+//   CVDD_CORRIDAS        where the run records go (default: <raiz>/test-results/cvdd)
 import { test, expect } from '@playwright/test';
 import { resolve } from 'node:path';
 import { cargarConfig, cargarJourneys, textoProblema } from '../lib/journey.mjs';
 import { traducirJourney, mensajeComprobacion, mensajePaso, problemasPlan } from './traducir.mjs';
 import { ejecutarJourney } from './ejecutar.mjs';
+import { idBuild } from '../bundle/build-id.mjs';
+import { huellaJourney } from '../bundle/bundle.mjs';
+import { dirCorridas, registrarCorrida } from './publicacion.mjs';
 
 const raiz = resolve(process.env.CVDD_RAIZ ?? process.cwd());
 const { config, problemas: problemasConfig } = cargarConfig(raiz);
@@ -19,8 +24,23 @@ const entradas = config ? cargarJourneys(raiz, config) : [];
 
 const rutaSiembra = process.env.CVDD_SIEMBRA ? resolve(process.env.CVDD_SIEMBRA) : (typeof config?.siembra === 'string' ? resolve(raiz, config.siembra) : null);
 
-function falla(titulo, lineas) {
-  test(titulo, () => {
+// §7.1: after each journey the runner leaves a record (build, journey fingerprint, result). `mision.mjs` only offers a
+// mission whose journey passed on the same build, so a failed or skipped run replaces an earlier passing one.
+const build = idBuild({ raiz });
+const dirDeCorridas = dirCorridas(raiz);
+const corridas = new Map(); // journey id → journey (el título de un test es solo para leer, no identifica nada)
+test.afterEach(async ({}, testInfo) => {
+  const id = testInfo.annotations.find((a) => a.type === 'journey')?.description;
+  const journey = id === undefined ? undefined : corridas.get(id);
+  if (!journey) return;
+  registrarCorrida({
+    dir: dirDeCorridas, journey: journey.id, huella: huellaJourney(journey), build,
+    resultado: testInfo.status === 'passed' ? 'passed' : (testInfo.status ?? 'failed'),
+  });
+});
+
+function falla(titulo, lineas, annotation = []) {
+  test(titulo, { annotation }, () => {
     throw new Error(lineas.join('\n'));
   });
 }
@@ -39,18 +59,18 @@ for (const entrada of entradas) {
   if (!journey.modos.includes('test')) continue;
   const plan = traducirJourney(journey);
   registrados++;
+  corridas.set(plan.id, journey);
+  const anotaciones = [
+    { type: 'journey', description: plan.id },
+    { type: 'contrato', description: `v${plan.version} · ${plan.cita}` },
+  ];
   const problemas = problemasPlan(plan);
   if (problemas.length) {
-    falla(plan.titulo, problemas);
+    falla(plan.titulo, problemas, anotaciones);
     continue;
   }
 
-  test(plan.titulo, {
-    annotation: [
-      { type: 'journey', description: plan.id },
-      { type: 'contrato', description: `v${plan.version} · ${plan.cita}` },
-    ],
-  }, async ({ page, baseURL }) => {
+  test(plan.titulo, { annotation: anotaciones }, async ({ page, baseURL }) => {
     await ejecutarJourney({
       journey,
       plan,

@@ -12,20 +12,32 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs \"skills/cvdd/tests/playwright/*.test.mjs\"",
+    "test": "node --test test/*.test.mjs \"skills/cvdd/tests/playwright/*.test.mjs\" \"skills/cvdd/tests/runtime/*.test.mjs\"",
     "test:e2e": "playwright test -c ejemplos/distribuidora-norte/cvdd/playwright.config.mjs",
+    "test:runtime": "playwright test -c skills/cvdd/tests/runtime/playwright.config.mjs",
     "lint:ejemplo": "node skills/cvdd/scripts/cvdd.mjs lint ejemplos/distribuidora-norte",
-    "lint:solo": "node skills/cvdd/scripts/cvdd.mjs lint ejemplos/solo-reglas"
+    "lint:solo": "node skills/cvdd/scripts/cvdd.mjs lint ejemplos/solo-reglas",
+    "demo": "node ejemplos/distribuidora-norte/servir.mjs"
   },
   "peerDependencies": {
-    "@playwright/test": ">=1.40"
+    "@playwright/test": ">=1.40",
+    "driver.js": "^1.14.0",
+    "vite": "^8.0.0"
   },
   "peerDependenciesMeta": {
     "@playwright/test": {
       "optional": true
+    },
+    "driver.js": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
     }
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.1"
+    "@playwright/test": "^1.66.1",
+    "driver.js": "^1.14.0",
+    "vite": "^8.4.5"
   }
 }

@@ -154,6 +154,7 @@ codigo: app                         # dónde buscar los data-cvdd-id (por defect
 sin_mision:                         # RN acordadas que no llevan journey, con su motivo
   RN-01: "El límite lo fija Administración y J-01 lo usa como dato; no tiene misión propia."
 entorno_mision: https://staging.example.com
+entornos_validacion: [staging, qa]  # opcional: para qué entornos se puede compilar CVDD_MODO=validacion (sección 7.3)
 siembra: cvdd/siembra.mjs          # adaptador del proyecto (sección 7.2)
 produccion: https://app.example.com # URL(s) de producción: la siembra se niega a correr ahí (7.2)
 telemetria:
@@ -180,6 +181,22 @@ telemetria:
   Igual en los dos modos.
 - `produccion` es una URL o una lista de URLs de producción. También se puede pasar con la variable
   `CVDD_URL_PRODUCCION` (separadas por coma o espacio). Ver la sección 7.2.
+- `entornos_validacion` es una lista de nombres de entorno para los que se puede compilar `CVDD_MODO=validacion`
+  (sección 7.3). Sin ella valen `staging`, `development`, `test`, `qa` y `preview`; con ella, solo los que ella
+  nombra. Se compara sin mayúsculas ni espacios, y `producción` en NFC o NFD (con la tilde suelta) es la misma
+  palabra. Una lista vacía, que no sea una lista de nombres o que incluya un nombre que parece producción es un
+  error de `cvdd lint` y hace fallar el build. Parece producción un nombre con alguna de las palabras `prod`,
+  `production`, `produccion`, `producción`, `prd` o `live`. Las palabras de un nombre son sus tramos de letras o de
+  números: se corta en todo lo que no sea letra o número y también entre una letra y un número, así que
+  `production-eu`, `prod-eu`, `live-eu`, `prod_us`, `PRODUCTION_EU`, `pre-prod`, `prod1`, `live2`, `prd1`,
+  `production2` y `eu-production1` parecen producción. Antes de cortar se normaliza con NFKC (`ｐｒｏｄ` en ancho
+  completo es `prod`) y se quitan todos los caracteres de formato de Unicode (categoría `Cf`: los de ancho cero
+  U+200B–U+200D, U+2060 y U+FEFF, y también U+00AD —guion blando—, U+180E, U+2061, las marcas de dirección y las
+  etiquetas: `pr` + U+200B + `od` y `pro` + U+00AD + `d` son `prod`).
+  **Límites:** una palabra de producción pegada a otra palabra (`prodeu`, `liveeu`) no se detecta, porque no se puede
+  cortar sin falsos positivos (`product`, `olive`, `delivery`), y tampoco los parecidos de otro alfabeto (una `р`
+  cirílica): la lista de `entornos_validacion` no debe tener nombres así. Es la misma regla que usa el build
+  (sección 7.3). Un entorno de pruebas se declara con un nombre que no la cumple (`uat`, `preprod`, `qa-2`).
 
 ### 4.2 Fuente de reglas
 
@@ -487,6 +504,40 @@ La salida de Playwright (`test-results/`, `playwright-report/`) no se versiona.
 Una misión solo se ofrece al cliente si su journey pasó en modo `test` sobre el mismo build. El
 cliente nunca recibe una misión que ya falla.
 
+Cómo se comprueba (v0.2):
+
+- Cada corrida del runner de Playwright deja un registro por journey en `test-results/cvdd/J-NN.json`
+  (o en la carpeta de `CVDD_CORRIDAS`): `{ cvdd, journey, build, huella, resultado, fecha }`. Es salida de
+  ejecución: no se versiona. Una corrida nueva reemplaza a la anterior, así que si ahora falla deja de valer
+  la que había pasado.
+- El **build** es `CVDD_BUILD` (en CI, el commit) o, sin ella, el commit de git abreviado; con cambios
+  sin confirmar termina en `+sucio`. Un build `+sucio` o sin id no se ofrece nunca. Un `CVDD_BUILD` que no es un
+  id válido (letras, números y `. _ + -`, hasta 64 caracteres) o un `--build` inválido es un error de una línea
+  y sale con 1 en `mision.mjs` y en `generar.mjs`; el build de `validacion` sin id (ni `CVDD_BUILD` ni un
+  repositorio git con un commit) no se compila. La opción `build` del plugin de Vite pasa por la misma validación
+  (`opción build «a b» no es un id de build válido (…)`: también un texto vacío o de espacios) y corta el build
+  antes de generar nada.
+- Las corridas no ensucian el build: la carpeta de las corridas (`test-results/cvdd`, `CVDD_CORRIDAS` o
+  `--corridas`) no cuenta como cambios sin confirmar al calcular `+sucio`. Cualquier otro archivo sin confirmar,
+  sí. Por eso la carpeta por defecto sigue en `test-results/cvdd` (fuera del control de versiones) y no hace
+  falta moverla.
+- Las corridas se guardan por id de journey (`J-NN.json`) y el runner identifica cada test por su id, no por su
+  título.
+- La **huella** (16 hex de SHA-256) resume lo que se probó: pasos, comprobaciones, límites, datos y contrato.
+  No cambia con comentarios ni con el orden de las claves.
+- `mision.mjs preparar` (sección 11.1) no ofrece una misión si no hay corrida, si pasó sobre otro build, si
+  falló o si el journey cambió después de la corrida, y dice cuál es el motivo. Con `--dist <carpeta>` usa el
+  build y las huellas de `cvdd/misiones.json` que deja el build de validación: se ofrece lo que el build
+  contiene de verdad.
+- Con `--dist`, la misión se ofrece solo si el journey de hoy tiene la misma huella que el del build: el espacio
+  de prueba y el enlace se arman con el YAML actual, así que si cambiaron los datos, la ruta o cualquier otra cosa
+  después de compilar, no se ofrece (`J-01: el journey cambió después de compilar el build (--dist): …`) y hay que
+  compilar y probar otra vez. Con `--dist` manda el build del dist: un `--build` distinto es un error
+  (`--build «otro» no coincide con el build de --dist («build-1»): …`); `CVDD_BUILD` no se usa.
+- Mientras el contrato BCDD está en `borrador` no se ofrece ninguna misión (`J-01: el contrato BCDD
+  (bcdd/contrato.md) está en borrador: no se ofrece la misión al cliente hasta que se apruebe.`); `sesion` no abre
+  ningún espacio. El modo `propia` no tiene estado de contrato y no se ve afectado.
+
 ### 7.2 Entorno de misión: backend real, datos efímeros
 
 Las misiones corren contra el **backend real** de staging. No se interceptan ni simulan respuestas de
@@ -543,6 +594,60 @@ En la v0.1 la guarda funciona así:
   se avisa; si la regla pasó, el error del descarte se lanza.
 - El runner busca el adaptador en `CVDD_SIEMBRA` y, si no está, en `siembra` de `cvdd.yaml`.
 
+En modo misión, `mision.mjs sesion` usa el adaptador de siembra (`siembra` de `cvdd.yaml` o `CVDD_SIEMBRA`,
+siempre a través de la guarda de producción) para crear un espacio efímero por misión y arma el enlace del
+cliente con el acceso de ese espacio, la `ruta` del journey y `cvdd=J-NN`. Sin adaptador no hay sesión: cada misión
+usa su espacio.
+
+La sesión descarta los espacios al terminar, y termina así:
+
+- Al apretar Enter (o escribir cualquier línea) en la entrada, o con `SIGINT` (Ctrl+C), `SIGTERM` o `SIGHUP`
+  (cerrar la terminal). Sale con 0.
+- Las señales se atienden desde antes de crear el primer espacio. Una señal a mitad de la siembra descarta los
+  espacios ya creados, no entrega ningún enlace y sale con 1. **`SIGINT` (Ctrl+C) espera una vez:** la primera avisa
+  qué va a pasar (`Recibí SIGINT: la siembra se detiene en cuanto termine la creación en curso y se descartan los
+  espacios ya creados. Si esa creación no termina, mandá otra señal (Ctrl+C) para dejar de esperar.`), espera a que
+  vuelva la creación en curso, la descarta también y sale (`Interrumpido (SIGINT) antes de entregar los enlaces: se
+  descartaron 2 espacios de prueba.`).
+- **`SIGTERM` y `SIGHUP` abandonan al instante** mientras se siembra: son lo que manda un supervisor (`docker stop`,
+  `timeout`, cancelar un job de CI, cerrar la terminal), que poco después manda `SIGKILL`, y no hay tiempo de esperar
+  a un `crear` que puede no volver. Dejan de esperar la creación en curso, descartan los espacios ya creados, avisan
+  con el nombre de la señal y salen con 1: `Se dejó de esperar (SIGTERM): se descartó 1 espacio de prueba, pero la
+  creación de la misión J-02 estaba en curso y no se pudo confirmar: puede haber quedado un espacio de prueba sin
+  descartar. Revisalo y borralo a mano en el entorno de pruebas.` Con `SIGINT`, una **segunda señal** (la que sea)
+  hace lo mismo. Ese espacio nunca devolvió su id, así que CVDD no lo puede descartar: hay que revisarlo a mano (si
+  la creación vuelve mientras se descarta, también se descarta, y entonces el aviso lo dice y no pide revisar nada:
+  `Se dejó de esperar (SIGTERM): se descartaron 2 espacios de prueba, incluido el de la misión J-02: su creación
+  estaba en curso, volvió tarde y también se descartó. No hay nada que revisar a mano.`; si además falló el descarte de
+  otro espacio, en vez de esa última frase nombra los que quedaron: `…, pero no se pudo descartar 1 espacio de prueba
+  (J-01-1): revisalo y borralo a mano en el entorno de pruebas.`). Una vez entregados los enlaces, las tres señales
+  hacen lo mismo: descartan y salen con 0.
+- Cada creación tiene un **tiempo máximo**: 120 segundos por defecto, o el de `--max-segundos-crear S` o de la
+  variable `CVDD_CREAR_MAX_S` (un número de segundos de 0.001 o más —el mínimo, 1 ms— y hasta 2147483, con decimales si hace falta:
+  `--max-segundos-crear 30`; la opción manda sobre la variable). Si el `crear` no vuelve a tiempo se trata como una
+  creación abandonada: se descartan los espacios ya creados, sale con 1 y avisa: `La creación de la misión J-02 no
+  respondió en 120 s: se descartó 1 espacio de prueba, pero puede haber quedado un espacio de prueba de esa misión
+  sin descartar. Revisalo y borralo a mano en el entorno de pruebas.` Si esa creación vuelve mientras se descartan los
+  demás espacios, también se descarta y el aviso es `La creación de la misión J-02 no respondió en 120 s: se
+  descartaron 2 espacios de prueba, incluido el de esa misión: su creación volvió tarde y también se descartó. No hay
+  nada que revisar a mano.` Un valor inválido (también uno menor que 0.001) es un error de uso (sale con 2 antes de
+  crear nada) y la opción no existe en `preparar`.
+- Una señal mientras se descarta de verdad no corta el descarte: se avisa (`Ya se están descartando los espacios de
+  prueba: esperá a que termine.`) y se sigue.
+- La sesión tiene un **tiempo máximo**: 4 horas por defecto, o el de `--max-horas H` o de la variable
+  `CVDD_SESION_MAX_H` (un número mayor que 0 y hasta 596, con decimales si hace falta: `--max-horas 0.5`; la
+  opción manda sobre la variable). Al vencer descarta todos los espacios, dice por qué (`Pasó el tiempo máximo de
+  la sesión (4 h): se descartan los espacios de prueba.`) y sale con 0. Un valor inválido es un error de uso (sale
+  con 2 antes de crear nada) y `--max-horas` no existe en `preparar`. La sesión avisa el plazo al imprimir los
+  enlaces.
+- Si la salida estándar se cierra (quien la leía se fue: EPIPE), la sesión no puede entregar los enlaces: descarta
+  todos los espacios, lo dice por la salida de error (`La salida estándar se cerró antes de terminar la sesión: …`)
+  y sale con 1, sin traza. Vale también si se cerró después de entregar los enlaces y la sesión termina por una señal
+  (o por Enter, o por el tiempo máximo): lo que no se pudo entregar no sale con 0.
+- Si la entrada no es una terminal (CI, `< /dev/null`, un pipe), cerrarla (EOF) **no** termina la sesión: los
+  enlaces siguen vivos hasta que llegue una señal o se escriba algo. Solo en una terminal, Ctrl+D también termina.
+  La sesión lo avisa al imprimir los enlaces.
+
 ### 7.3 Activación en el build
 
 CVDD se controla con una variable **de compilación**, no de ejecución, para que el código que no se usa
@@ -552,7 +657,15 @@ quede fuera del bundle:
 |---|---|---|
 | `off` | Nada de CVDD | Cualquier entorno |
 | `ayuda` | Solo el tour de ayuda | Cualquier entorno, incluido producción |
-| `validacion` | Tours, misiones y comprobaciones | Nunca en producción: el build falla si se intenta |
+| `validacion` | Tours, misiones y comprobaciones | Solo para un entorno explícito de la lista (`staging`, `development`, `test`, `qa`, `preview`, o `entornos_validacion` de `cvdd.yaml`); producción o cualquier otro nombre, vacío o desconocido: el build falla antes de generar nada |
+
+`validacion` se compila solo cuando el nombre del entorno del build (el `mode` de Vite, o `--para` en la receta
+genérica) está en la lista, sin importar mayúsculas ni espacios. No hay una lista de nombres de producción que se
+pueda olvidar: `prod`, `Production`, `produccion`, `prd`, `live`, `production-eu`, `prod-eu`, `live-eu`, `prod_us`,
+`PRODUCTION_EU`, `producción` (NFC o NFD), `prod1`, `live2`, `prd1`, `production2`, `ｐｒｏｄ` (ancho completo), `prod` con un carácter de ancho cero o un guion blando (U+00AD) en el medio, un nombre vacío o uno desconocido (`beta`) se rechazan igual; si es un entorno de pruebas, se agrega a `entornos_validacion`. La regla normaliza con NFKC, quita los caracteres de formato (`Cf`: ancho cero, U+00AD, U+180E, U+2061…) y corta el nombre en palabras (en lo que no es letra o número y entre letra y número); **una palabra de producción pegada a otra palabra** (`prodeu`, `liveeu`) **no se detecta** —no se puede cortar sin falsos positivos como `product` u `olive`—, ni tampoco los parecidos de otro alfabeto (cirílico): la lista de `entornos_validacion` no debe tener nombres así, y la lista de entornos de pruebas es la defensa principal. Es la
+misma regla (`scripts/bundle/modo.mjs`) para el plugin de Vite y para la receta genérica, y la misma definición de
+«parece producción» (`pareceProduccion`, `scripts/lib/journey.mjs`) que valida `entornos_validacion`. `ayuda` y `off` no miran
+el nombre. Un build de `validacion` además necesita el id del build (`CVDD_BUILD` o el commit de git, sección 7.1).
 
 El código de CVDD se carga con importación dinámica detrás de esa constante. Con `CVDD_MODO=off` la
 aplicación tiene que compilar igual que sin CVDD; la verificación de la etapa v0.2 lo comprueba
@@ -560,6 +673,58 @@ comparando los bundles.
 
 Los atributos `data-cvdd-id` sí quedan en el código de negocio. Es el único punto de contacto, y es el
 mismo patrón que `data-testid`.
+
+#### Cómo se conecta en Vite
+
+El plugin `cvdd()` (`skills/cvdd/scripts/vite/index.mjs`) define la constante `__CVDD_MODO__` y entrega los
+journeys como el módulo virtual `virtual:cvdd`. La aplicación tiene un solo punto de contacto:
+
+```js
+// src/cvdd.js, cargado desde la entrada de la aplicación
+if (typeof __CVDD_MODO__ !== 'undefined' && __CVDD_MODO__ !== 'off') import('virtual:cvdd');
+```
+
+```js
+// vite.config.mjs
+import { cvdd } from '<carpeta de la skill>/scripts/vite/index.mjs';
+export default defineConfig({ plugins: [cvdd({ raiz: __dirname })] });
+```
+
+- `off`: la rama es código muerto y no queda nada de CVDD en el bundle.
+- `ayuda`: entra solo el tour y los journeys con modo `ayuda`, sin comprobaciones, límites ni contrato.
+- `validacion`: entran tour y misión, y el build deja `cvdd/misiones.json` con el build y la huella de cada
+  misión.
+- `vite build` usa `mode` «production»: el build de misión se hace con
+  `CVDD_MODO=validacion vite build --mode staging`. Con `validacion` y un `mode` que no está en la lista (empezando
+  por «production») el plugin corta antes de generar nada. El proyecto puede sumar rechazos con la opción
+  `esProduccion({ mode, command })` (un `mode` permitido que en ese proyecto es producción), nunca levantarlos, y
+  tiene que devolver exactamente `true` o `false`: otra cosa (`undefined`, `null`, un texto) hace fallar el build.
+  El entorno de las misiones (`entorno_mision`, `CVDD_ENTORNO`) pasa por la guarda de la sección 7.2.
+- Un journey inválido corta el build en `ayuda` y `validacion`; con `off` no se leen.
+- Con `?cvdd=J-NN` en la dirección, el build de `validacion` abre la misión (con `&cvdd-modo=ayuda`, el
+  tour) y el de `ayuda` abre el tour. `window.cvdd` deja `iniciarTour(id)` y `iniciarMision(id)` para un botón
+  propio, y el resultado llega a `alTerminar`, a `window.cvdd.ultimoResultado` y al evento `cvdd:resultado`. Si la
+  persona cierra la guía, el aviso es `cvdd:abandono`; si algo falla al cerrar la misión, el panel se quita y el
+  aviso es `cvdd:error` (`alError` en la API). `cancelar()` funciona también con el panel de decisión abierto.
+- El tiempo de una misión (`limites.tiempo_maximo_s`, `duracion_s` del resultado) es el de los pasos guiados:
+  el reloj se detiene al terminar el último paso, así que lo que la persona tarda en decidir y escribir su cita
+  no cuenta. `inicio` y `fin` del resultado siguen siendo la hora real.
+- Probado con Vite 8 y Driver.js 1.14; el servidor de desarrollo de Vite todavía no está probado.
+
+#### Receta genérica (webpack, Next, esbuild)
+
+1. Definir `__CVDD_MODO__` con el valor de `CVDD_MODO` (`define` de esbuild, `DefinePlugin` de webpack,
+   `env`/`define` de Next).
+2. Poner el mismo punto de contacto, con la importación dinámica de un módulo propio que importe
+   `runtime/arranque.mjs`, `runtime/tour.mjs` (y `runtime/mision.mjs` si el modo es `validacion`).
+3. Generar los journeys con
+   `node <skill>/scripts/bundle/generar.mjs --modo validacion --para staging --salida cvdd-bundle.json`.
+   La herramienta tiene que cargar CSS (Driver.js trae `driver.css`). `--para` tiene que ser un entorno de la
+   lista de la sección 7.3: producción, un nombre desconocido, vacío o no decir `--para` rechaza `validacion`
+   (sale con 1 y no escribe nada), igual que un `CVDD_BUILD` inválido o sin id de build.
+
+La verificación de la etapa v0.2 compila la demo sin CVDD y con `CVDD_MODO=off` y compara los archivos que
+emite Vite: son idénticos byte a byte (`skills/cvdd/tests/runtime/off.test.mjs`).
 
 ## 8. Resultados de una misión
 
@@ -667,7 +832,7 @@ instalador de un comando.
 |---|---|
 | Hay contrato y una pantalla terminada sin journey | **Compilar:** lee el contrato y el Recorrido de BCDD y escribe los journeys |
 | Antes de ofrecer misiones o en CI | **Verificar:** corre el lint y los journeys en modo `test` |
-| Se va a hacer una sesión con el cliente | **Misión:** prepara el entorno, la lista de misiones y el mensaje |
+| Se va a hacer una sesión con el cliente | **Misión:** `mision.mjs preparar` lista las misiones que se pueden ofrecer (sección 7.1: corrida en `test` sobre el mismo build y contrato que no esté en `borrador`) y arma el mensaje; `mision.mjs sesion` abre un espacio efímero por misión y da los enlaces, y los descarta con Enter o una señal (Ctrl+C, SIGTERM, SIGHUP); sin terminal espera una señal (sección 7.2) |
 | Llegan resultados de misiones | **Registrar:** escribe evidencia o feedback y propone el paso en BCDD, sin darlo |
 | Piden estado o fricción | **Informe:** cobertura, vencidos, resultados y fricción |
 
@@ -736,8 +901,8 @@ Cada etapa aporta valor sola. Si el proyecto se detiene en v0.1, igual queda alg
 
 | Etapa | Contenido | Valor |
 |---|---|---|
-| **v0.1** | Formato de journey, sello, lint, ejecución en Playwright | Tests de aceptación que citan el contrato y detectan reglas cambiadas |
-| **v0.2** | Runner de tour y misión sobre Driver.js, `CVDD_MODO`, adaptador de siembra | Validación del cliente sobre el sistema real |
+| **v0.1** | Formato de journey, sello, lint, ejecución en Playwright *(entregada)* | Tests de aceptación que citan el contrato y detectan reglas cambiadas |
+| **v0.2** | Runner de tour y misión sobre Driver.js, `CVDD_MODO` (plugin de Vite y receta genérica), adaptador de siembra, regla de publicación y modo Misión de la skill *(entregada)* | Validación del cliente sobre el sistema real |
 | **v0.3** | Evidencia, feedback y reporte "no cumple" con test en rojo | Cierra el ciclo con BCDD y ODD |
 | **v0.4** | Modo ayuda en producción, tours de novedades desde Cambios de BCDD, eventos PostHog | Onboarding y medición de fricción |
 | **v0.5** | Agente ingenuo: un LLM con navegador intenta la misión solo con el texto simple | Detectar textos o pantallas confusas antes del cliente |

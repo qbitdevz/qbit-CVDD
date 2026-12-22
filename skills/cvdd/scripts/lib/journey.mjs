@@ -86,6 +86,40 @@ function leerFuente(data, p) {
   return ok ? { tipo, ruta: (tipo === 'bcdd' ? f.contrato : f.reglas).trim() } : null;
 }
 
+// Nombres de producción (docs/cvdd.md §7.3): la única definición de qué parece producción, para `entornos_validacion` de
+// cvdd.yaml y para el build (modo.mjs). Un nombre «parece producción» si alguna de sus palabras es una de estas, sin
+// importar mayúsculas ni tildes. Las palabras son los tramos de letras o de números: se corta en todo lo que no sea
+// letra a-z o dígito 0-9 (`production-eu`, `prod_us`, `live.eu`, `prodø`) y también entre una letra y un número (`prod1`, `live2`,
+// `eu-production1`). Antes se normaliza con NFKC (`ｐｒｏｄ` de ancho completo es `prod`; `producción` en NFC o NFD es la
+// misma palabra) y se quitan los caracteres de ancho cero (U+200B–U+200D, U+2060, U+FEFF). Una palabra de producción
+// pegada a otra palabra (`prodeu`, `liveeu`) no se detecta, porque no se puede cortar sin falsos positivos
+// (`product`, `olive`); tampoco los parecidos de otro alfabeto (una `р` cirílica). Por eso la lista de
+// `entornos_validacion` no debe tener nombres así.
+export const NOMBRES_PRODUCCION = ['prod', 'production', 'produccion', 'producción', 'prd', 'live'];
+// Minúsculas y sin tildes (NFKC, sin caracteres de formato Unicode —`\p{Cf}`: ancho cero, U+00AD, U+180E, U+2061…— y NFD
+// sin marcas combinantes), para comparar.
+export const normalizarNombreEntorno = (nombre) =>
+  String(nombre).normalize('NFKC').replace(/\p{Cf}/gu, '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const PALABRAS_PRODUCCION = new Set(NOMBRES_PRODUCCION.map(normalizarNombreEntorno));
+// Las palabras son tramos de letras a-z o de dígitos 0-9, después de normalizar: cualquier otro carácter (también una letra
+// no ASCII que no se descompone, como `ø` o `名`) corta la palabra, así `prodø` sigue pareciendo producción.
+export const pareceProduccion = (nombre) => (normalizarNombreEntorno(nombre).match(/[a-z]+|[0-9]+/g) ?? []).some((palabra) => PALABRAS_PRODUCCION.has(palabra));
+
+// `entornos_validacion` de cvdd.yaml (docs/cvdd.md §7.3): para qué entornos se puede compilar `validacion`. Compara sin
+// mayúsculas ni espacios (y NFC/NFD da igual); una lista vacía, algo que no sea una lista de nombres o un nombre que
+// parece producción (`pareceProduccion`) no valen.
+// → { lista } (normalizada; null si no está declarada) o { problema }.
+export function leerEntornosValidacion(valor) {
+  if (valor === undefined || valor === null) return { lista: null };
+  if (!Array.isArray(valor) || valor.length === 0 || !valor.every(esTexto)) {
+    return { problema: '«entornos_validacion» tiene que ser una lista de nombres de entorno (por ejemplo [staging, uat]).' };
+  }
+  const lista = [...new Set(valor.map((v) => v.trim().normalize('NFC').toLowerCase()))];
+  const prod = lista.find(pareceProduccion);
+  if (prod) return { problema: `«entornos_validacion» no puede incluir producción («${prod}»): validacion nunca se compila para producción.` };
+  return { lista };
+}
+
 export function cargarConfig(raiz) {
   const abs = join(raiz, RUTA_CONFIG);
   const problemas = [];
@@ -130,6 +164,8 @@ export function cargarConfig(raiz) {
       p('config', 'el campo «codigo» de cvdd.yaml tiene que ser una carpeta (o lista de carpetas) relativa al proyecto');
     } else codigo = lista.map((c) => c.trim());
   }
+  const { problema: deEntornos } = leerEntornosValidacion(data.entornos_validacion);
+  if (deEntornos) p('config', deEntornos);
   const config = {
     ...data,
     fuente,

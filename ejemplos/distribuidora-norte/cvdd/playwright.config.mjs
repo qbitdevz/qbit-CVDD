@@ -25,10 +25,12 @@ export function crearConfig({ raiz = process.env.CVDD_RAIZ ? resolve(process.env
     reporter: [['list']],
     use: { baseURL },
     webServer: {
-      command: 'node app/server.mjs',
+      // Compila la demo con Vite (CVDD_MODO=validacion, mode staging) y la sirve; los journeys no usan el runtime.
+      command: `node ${JSON.stringify(resolve(PROYECTO, 'servir.mjs'))}`,
       cwd: PROYECTO,
       env: { PORT: String(puerto), HOST: '127.0.0.1' },
       url: baseURL,
+      timeout: 60_000,
       reuseExistingServer: !process.env.CI,
     },
   });
