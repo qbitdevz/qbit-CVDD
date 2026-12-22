@@ -6,7 +6,7 @@
 //     (`cvdd.usuario(id)` dice quién es, y rechaza un identificador vacío o que no sea texto ni número; `cvdd.yaVisto(id)` lo consulta).
 //   · Tours de novedades: si el build trae `novedades` (qué journey y qué versión; ningún texto de los Cambios: la tarjeta es una plantilla con el
 //     título del journey o el texto del equipo), al cargar se ofrece una vez por persona y por versión la de un journey de esta pantalla (no con
-//     `?cvdd=J-NN` en la dirección ni mientras corre una guía); `cvdd.ofrecerNovedad()` lo repite al cambiar de pantalla en una SPA. Se decide para la
+//     `?cvdd=J-NN` en la dirección ni mientras corre una guía); `cvdd.ofrecerNovedad()` lo repite al cambiar de pantalla en una SPA (solo ofrece si no hay una guía abierta). Se decide para la
 //     persona que se conoce al mostrarla: si después `cvdd.usuario(id)` dice que es otra, se vuelve a decidir (se retira el aviso que esa
 //     persona ya vio) y lo que se responde queda anotado para quien lo vio.
 //   · Telemetría (§10): solo si el build la trae (`telemetria.proveedor: posthog`). No envía nada hasta `cvdd.consentir()` (o una
@@ -79,7 +79,8 @@ export function arrancar({ modo, build, journeys, iniciarTour, novedades = null,
     alVer: (j, n) => lanzarTour(j, { intro: { titulo: TEXTOS.novedadTitulo, texto: n.texto ?? TEXTOS.novedadIntro(j.titulo), boton: TEXTOS.novedadEmpezar } }, 'novedad'),
     ...extra,
   });
-  const ofrecerNovedad = () => novedad();
+  // A mano o al cargar: nunca encima de una guía que corre (el tour de la dirección o el de `ayuda(id)`); cuando se cierra, vuelve a ofrecer.
+  const ofrecerNovedad = () => (guias.enCurso() ? null : novedad());
   // La aplicación dijo quién es: lo que se había ofrecido era para quien no se sabía quién era; se vuelve a decidir para esta persona.
   const reevaluarNovedad = () => novedad({ reemplazar: true, soloRetirar: guias.enCurso() || Boolean(id) });
 

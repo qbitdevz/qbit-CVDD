@@ -59,7 +59,7 @@ test('sin Cambios que citen un journey de ayuda no hay constante de novedades', 
 test('un Cambios que no se entiende avisa por el registro de Vite y el build sigue', () => {
   const { v, avisos } = modulo('ayuda', { mutar: (dir) => reemplazar(dir, 'bcdd/contrato.md', '### v1 — 2026-03-04 — reunión inicial', '### Primera versión\n- **Nuevo:** RN-02.\n\n### v1 — 2026-03-04 — reunión inicial') });
   assert.match(v, /export const novedades/);
-  assert.deepEqual(avisos, ['CVDD: bcdd/contrato.md: Cambios: no entendí la entrada «### Primera versión» (tiene que ser «### vN — fecha — motivo»): no se usa para las novedades.']);
+  assert.deepEqual(avisos, ['CVDD: bcdd/contrato.md: Cambios: no entendí la entrada de la línea 80 (tiene que ser «### vN — fecha — motivo»): no se usa para las novedades.']);
 });
 
 test('una telemetria mal escrita corta el build antes de generar nada, como cualquier error de cvdd.yaml', () => {
@@ -78,7 +78,7 @@ test('receta genérica: el JSON lleva novedades y telemetria; lo que no se entie
   const b = JSON.parse(r.stdout);
   assert.deepEqual(b.telemetria, { proveedor: 'posthog' });
   assert.equal(b.novedades.entradas[0].journey, 'J-01');
-  assert.match(r.stderr, /^CVDD: bcdd\/contrato\.md: Cambios: no entendí la entrada «### Primera versión»/);
+  assert.match(r.stderr, /^CVDD: bcdd\/contrato\.md: Cambios: no entendí la entrada de la línea 80 \(/);
   const sin = spawnSync(process.execPath, [join(RAIZ_REPO, 'skills', 'cvdd', 'scripts', 'bundle', 'generar.mjs'), '--modo', 'ayuda', copiarEjemplo()], { encoding: 'utf8', env: { ...process.env, ...BUILD } });
   assert.equal('telemetria' in JSON.parse(sin.stdout), false);
   assert.equal(sin.stderr, '');
