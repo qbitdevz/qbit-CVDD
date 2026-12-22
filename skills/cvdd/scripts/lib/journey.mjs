@@ -8,6 +8,7 @@ import { parseYaml, YamlError } from './yaml.mjs';
 export const EVENTOS = ['click', 'cambio', 'visible'];
 export const MODOS = ['test', 'mision', 'ayuda'];
 export const ORIGENES = ['ejemplo-aprobado', 'propuesto-por-agente'];
+export const TIPOS_FUENTE = ['bcdd', 'propia'];
 export const RE_SELLO = /^sha256:[0-9a-f]{12}$/;
 const RE_ID_JOURNEY = /^J-\d{2,}$/;
 const RE_REQ = /^(?:[A-Z]{2,}-)?REQ-\d+$/;
@@ -40,6 +41,51 @@ export function esRutaDelSitio(ruta) {
   return typeof ruta === 'string' && ruta.startsWith('/') && !/^\/[\\/]/.test(ruta) && !/[\\\u0000-\u001f\u007f]/.test(ruta);
 }
 
+// `fuente:` de cvdd.yaml (docs/cvdd.md §4.1): dos modos, nada se detecta solo. Devuelve { tipo, ruta } o null
+// si no se puede usar (los problemas ya quedaron anotados con `p`).
+function leerFuente(data, p) {
+  const viejo = Object.hasOwn(data, 'contrato');
+  if (viejo) {
+    const ruta = esTexto(data.contrato) ? data.contrato.trim() : 'bcdd/contrato.md';
+    p('config', `el campo «contrato» ya no va suelto en cvdd.yaml: movelo dentro de «fuente» («fuente: { tipo: bcdd, contrato: ${ruta} }»)`);
+  }
+  const f = data.fuente;
+  if (f === undefined || f === null) {
+    if (!viejo) p('config', 'falta el campo «fuente» en cvdd.yaml: usá «fuente: { tipo: bcdd, contrato: bcdd/contrato.md }» o «fuente: { tipo: propia, reglas: cvdd/reglas.md }»');
+    return null;
+  }
+  if (!esMapa(f)) {
+    p('config', 'el campo «fuente» de cvdd.yaml tiene que ser un mapa con «tipo» y la ruta (contrato o reglas)');
+    return null;
+  }
+  let ok = !viejo;
+  const tipoValido = esTexto(f.tipo) && TIPOS_FUENTE.includes(f.tipo.trim());
+  if (!esTexto(f.tipo)) {
+    p('config', `falta «fuente.tipo» en cvdd.yaml (${TIPOS_FUENTE.join(' o ')})`);
+    ok = false;
+  } else if (!tipoValido) {
+    p('config', `fuente.tipo «${f.tipo}» inválido (${TIPOS_FUENTE.join(' o ')})`);
+    ok = false;
+  }
+  const hayContrato = f.contrato !== undefined && f.contrato !== null;
+  const hayReglas = f.reglas !== undefined && f.reglas !== null;
+  if (hayContrato && hayReglas) {
+    p('config', '«fuente» tiene «contrato» y «reglas» a la vez: dejá solo uno, el que corresponde a «tipo»');
+    return null;
+  }
+  if (!tipoValido) return null;
+  const tipo = f.tipo.trim();
+  if (tipo === 'bcdd' && !esTexto(f.contrato)) {
+    p('config', '«fuente.tipo» es bcdd: falta «fuente.contrato» (ruta al contrato BCDD, por ejemplo bcdd/contrato.md)');
+    return null;
+  }
+  if (tipo === 'propia' && !esTexto(f.reglas)) {
+    p('config', '«fuente.tipo» es propia: falta «fuente.reglas» (ruta al archivo de reglas, por ejemplo cvdd/reglas.md)');
+    return null;
+  }
+  return ok ? { tipo, ruta: (tipo === 'bcdd' ? f.contrato : f.reglas).trim() } : null;
+}
+
 export function cargarConfig(raiz) {
   const abs = join(raiz, RUTA_CONFIG);
   const problemas = [];
@@ -58,7 +104,7 @@ export function cargarConfig(raiz) {
     return { config: null, problemas };
   }
   if (data.cvdd !== 1) p('config', 'falta «cvdd: 1» en cvdd.yaml');
-  if (!esTexto(data.contrato)) p('config', 'falta el campo «contrato» (ruta al contrato BCDD) en cvdd.yaml');
+  const fuente = leerFuente(data, p);
   if (!Array.isArray(data.roles) || data.roles.length === 0 || !data.roles.every(esTexto)) {
     p('config', 'el campo «roles» de cvdd.yaml tiene que ser una lista de nombres');
   }
@@ -86,16 +132,20 @@ export function cargarConfig(raiz) {
   }
   const config = {
     ...data,
+    fuente,
     roles: Array.isArray(data.roles) ? data.roles.filter(esTexto) : [],
     sin_mision: sinMision,
     codigo,
   };
-  return { config, problemas };
+  // Sin una fuente usable no hay contra qué comprobar los journeys: tampoco hay config.
+  return { config: fuente ? config : null, problemas };
 }
 
 // Validates the shape of one parsed journey. Returns { journey, problemas } where `journey`
-// has the defaults applied (ruta "/", modos = all three).
-export function validarJourney(data, roles) {
+// has the defaults applied (ruta "/", modos = all three). `modo` is the `fuente.tipo` of cvdd.yaml:
+// `contrato.req` is required with «bcdd» and optional with «propia» (there are no requirements there;
+// citing one is reported by `cvdd lint`, which knows the source).
+export function validarJourney(data, roles, modo = 'bcdd') {
   const problemas = [];
   const p = (codigo, mensaje) => problemas.push({ codigo, mensaje });
   if (!esMapa(data)) {
@@ -114,10 +164,10 @@ export function validarJourney(data, roles) {
 
   const c = data.contrato;
   let rns = [];
-  if (!esMapa(c)) p('forma', 'falta el campo «contrato» con version, req y rn');
+  if (!esMapa(c)) p('forma', modo === 'propia' ? 'falta el campo «contrato» con version y rn' : 'falta el campo «contrato» con version, req y rn');
   else {
     if (!esNumero(c.version)) p('forma', 'falta «contrato.version» (número)');
-    if (!esTexto(c.req) || !RE_REQ.test(c.req)) p('forma', 'falta «contrato.req» (por ejemplo REQ-03)');
+    if (modo !== 'propia' && (!esTexto(c.req) || !RE_REQ.test(c.req))) p('forma', 'falta «contrato.req» (por ejemplo REQ-03)');
     if (!Array.isArray(c.rn) || c.rn.length === 0 || !c.rn.every(esTexto)) {
       p('forma', 'falta «contrato.rn» (lista de reglas, por ejemplo [RN-02])');
     } else rns = c.rn;
@@ -220,7 +270,7 @@ export function cargarJourneys(raiz, config) {
       entradas.push({ archivo: rel, abs, texto, journey: null, problemas: [problema] });
       continue;
     }
-    const { journey, problemas } = validarJourney(data, roles);
+    const { journey, problemas } = validarJourney(data, roles, config?.fuente?.tipo);
     if (journey && typeof journey.id === 'string' && RE_ID_JOURNEY.test(journey.id)) {
       if (idsVistos.has(journey.id)) {
         problemas.push({ codigo: 'id', mensaje: `el id ${journey.id} está repetido (también en ${idsVistos.get(journey.id)})` });

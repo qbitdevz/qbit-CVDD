@@ -1,23 +1,24 @@
 // Playwright config for the Distribuidora Norte example (docs/cvdd.md §7, mode `test`).
 //
-//   npx playwright test -c ejemplos/distribuidora-norte/playwright.config.mjs
+//   npx playwright test -c ejemplos/distribuidora-norte/cvdd/playwright.config.mjs
 //
 // Journeys root (the folder that contains cvdd/): env CVDD_RAIZ (relative to the current
-// directory) or the `raiz` option of crearConfig(); default: this folder.
-// The static demo server is started on PORT (default 4173) and seeded through app/siembra.mjs.
+// directory) or the `raiz` option of crearConfig(); default: the folder above this one.
+// The static demo server is started on PORT (default 4173) and seeded through cvdd/siembra.mjs.
 import { defineConfig } from '@playwright/test';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const AQUI = dirname(fileURLToPath(import.meta.url));
+const AQUI = dirname(fileURLToPath(import.meta.url)); // …/cvdd
+const PROYECTO = resolve(AQUI, '..');
 
-export function crearConfig({ raiz = process.env.CVDD_RAIZ ? resolve(process.env.CVDD_RAIZ) : AQUI, puerto = Number(process.env.PORT ?? 4173) } = {}) {
+export function crearConfig({ raiz = process.env.CVDD_RAIZ ? resolve(process.env.CVDD_RAIZ) : PROYECTO, puerto = Number(process.env.PORT ?? 4173) } = {}) {
   const baseURL = `http://127.0.0.1:${puerto}`;
   // Workers inherit the environment of this process, and the runner reads it from there.
   process.env.CVDD_RAIZ = raiz;
-  process.env.CVDD_SIEMBRA ??= resolve(AQUI, 'app/siembra.mjs');
+  process.env.CVDD_SIEMBRA ??= resolve(AQUI, 'siembra.mjs');
   return defineConfig({
-    testDir: resolve(AQUI, '../../skills/cvdd/scripts/playwright'),
+    testDir: resolve(AQUI, '../../../skills/cvdd/scripts/playwright'),
     testMatch: '*.spec.mjs',
     fullyParallel: true,
     retries: 0,
@@ -25,7 +26,7 @@ export function crearConfig({ raiz = process.env.CVDD_RAIZ ? resolve(process.env
     use: { baseURL },
     webServer: {
       command: 'node app/server.mjs',
-      cwd: AQUI,
+      cwd: PROYECTO,
       env: { PORT: String(puerto), HOST: '127.0.0.1' },
       url: baseURL,
       reuseExistingServer: !process.env.CI,

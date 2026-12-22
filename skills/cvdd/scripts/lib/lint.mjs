@@ -1,9 +1,8 @@
 // `cvdd lint` (docs/cvdd.md §11.3, §9). Devuelve { encabezado, errores, avisos } con
 // los mensajes ya redactados; la CLI decide cómo imprimirlos y el código de salida.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { buscarAnclas } from './anclas.mjs';
-import { parseContrato, ContratoError, norm } from './contrato.mjs';
+import { norm } from './contrato.mjs';
+import { cargarFuente } from './fuente.mjs';
 import { cargarConfig, cargarJourneys, RUTA_CONFIG } from './journey.mjs';
 import { sellosDeRN } from './sello.mjs';
 import { revisarTexto } from './textos.mjs';
@@ -31,31 +30,23 @@ export function lintProyecto(raiz) {
   for (const p of deConfig) E(p.archivo, punto(p.mensaje));
   if (!config) return resultado();
 
-  let contrato;
-  try {
-    let texto;
-    try {
-      texto = readFileSync(join(raiz, config.contrato), 'utf8');
-    } catch {
-      E(RUTA_CONFIG, `no pude leer el contrato ${config.contrato}.`);
-      return resultado();
-    }
-    contrato = parseContrato(texto);
-  } catch (e) {
-    if (!(e instanceof ContratoError)) throw e;
-    E(config.contrato, `${e.message}.`);
+  const cargada = cargarFuente(raiz, config);
+  if (cargada.problema) {
+    E(cargada.problema.archivo, punto(cargada.problema.mensaje));
     return resultado();
   }
+  const { fuente } = cargada;
+  for (const p of fuente.problemas) E(p.archivo, punto(p.mensaje));
 
-  const rnPorId = new Map(contrato.rn.map((r) => [r.id, r]));
-  const reqPorId = new Map(contrato.req.map((r) => [r.id, r]));
+  const propia = fuente.modo === 'propia';
   const entradas = cargarJourneys(raiz, config);
-  const estado = contrato.estado ? ` (${contrato.estado})` : '';
-  const version = contrato.version !== null ? ` v${contrato.version}` : '';
-  const encabezado = `CVDD lint · contrato ${config.contrato}${version}${estado} · ${plural(entradas.length, 'journey', 'journeys')}`;
+  const estado = fuente.estado ? ` (${fuente.estado})` : '';
+  const version = fuente.version !== null && fuente.version !== undefined ? ` v${fuente.version}` : '';
+  const encabezado = `CVDD lint · ${propia ? 'reglas' : 'contrato'} ${fuente.ruta}${version}${estado} · ${plural(entradas.length, 'journey', 'journeys')}`;
 
-  if (norm(contrato.estado ?? '') === 'borrador') {
-    W(config.contrato, 'El contrato está en borrador: no ofrecer misiones al cliente todavía.');
+  // Solo el contrato BCDD tiene estado: reglas.md no lo tiene.
+  if (fuente.borrador) {
+    W(fuente.ruta, 'El contrato está en borrador: no ofrecer misiones al cliente todavía.');
   }
 
   // Anclas: una sola búsqueda en el código para todo el proyecto.
@@ -92,15 +83,17 @@ export function lintProyecto(raiz) {
     const c = esMapa(j.contrato) ? j.contrato : {};
     const rns = lista(c.rn).filter((x) => typeof x === 'string');
     rns.forEach((rn) => citadas.add(rn));
-    if (typeof c.req === 'string' && !reqPorId.has(c.req)) E_(`cita ${c.req}, que no existe en el contrato.`);
+    if (propia) {
+      if (c.req !== undefined && c.req !== null) E_(`cita ${c.req}, pero las reglas propias no tienen requisitos: sacá «contrato.req» del journey.`);
+    } else if (typeof c.req === 'string' && !fuente.requisitos.has(c.req)) E_(`cita ${c.req}, que no existe en el contrato.`);
     const existentes = [];
     for (const rn of rns) {
-      const r = rnPorId.get(rn);
-      if (!r) E_(`cita ${rn}, que no existe en el contrato.`);
+      const r = fuente.reglas.get(rn);
+      if (!r) E_(`cita ${rn}, que no existe en ${fuente.en}.`);
       else {
         existentes.push(r);
         if (ESTADOS_SIN_MISION.includes(norm(r.estado))) {
-          E_(`cita ${rn}, que está «${r.estado}» en el contrato; solo las reglas acordadas o vigentes llevan misión.`);
+          E_(`cita ${rn}, que está «${r.estado}» en ${fuente.en}; solo las reglas acordadas o vigentes llevan misión.`);
         }
       }
     }
@@ -146,23 +139,24 @@ export function lintProyecto(raiz) {
     if (j.datos_origen === 'ejemplo-aprobado') {
       const conEjemplo = existentes.filter((r) => r.ejemplo !== undefined);
       if (!conEjemplo.length && existentes.length) {
-        E_('«datos_origen» es ejemplo-aprobado, pero ninguna de las reglas que cita tiene un ejemplo en el contrato.');
+        E_(`«datos_origen» es ejemplo-aprobado, pero ninguna de las reglas que cita tiene un ejemplo en ${fuente.en}.`);
       }
       for (const r of conEjemplo.filter((x) => !x.ejemploAprobado)) {
         E_(`«datos_origen» es ejemplo-aprobado, pero el ejemplo de ${r.id} termina en «(a confirmar)»: el cliente todavía no lo aprobó.`);
       }
     } else if (j.datos_origen === 'propuesto-por-agente') {
-      W(id, 'usa datos propuestos por el agente; pedir ejemplos aprobados en BCDD.');
+      W(id, `usa datos propuestos por el agente; pedir ejemplos aprobados en ${propia ? fuente.ruta : 'BCDD'}.`);
     }
   }
 
-  // Cobertura vista desde los journeys: RN acordada con pantalla, sin journey ni motivo.
-  const conPantalla = new Set(contrato.req.filter((q) => REQ_ACTIVOS.includes(norm(q.estado))).flatMap((q) => q.reglas));
-  for (const r of contrato.rn) {
+  // Cobertura vista desde los journeys: RN acordada sin journey ni motivo. Con contrato BCDD solo cuentan las RN
+  // con pantalla (en un REQ activo); en modo propio no hay REQ que lo diga, así que cuentan todas las acordadas.
+  const conPantalla = new Set(fuente.req.filter((q) => REQ_ACTIVOS.includes(norm(q.estado))).flatMap((q) => q.reglas));
+  for (const r of fuente.rn) {
     const estadoRn = norm(r.estado);
-    if (!RN_ACTIVAS.includes(estadoRn) || !conPantalla.has(r.id)) continue;
+    if (!RN_ACTIVAS.includes(estadoRn) || (!propia && !conPantalla.has(r.id))) continue;
     if (citadas.has(r.id) || Object.hasOwn(config.sin_mision, r.id)) continue;
-    W(config.contrato, `${r.id} está ${estadoRn} y no tiene journey ni motivo en «sin_mision».`);
+    W(fuente.ruta, `${r.id} está ${estadoRn} y no tiene journey ni motivo en «sin_mision».`);
   }
 
   return resultado(encabezado);

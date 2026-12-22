@@ -1,7 +1,8 @@
-// Reads a BCDD contract (bcdd/contrato.md) — read-only. Tables are located by header
-// name, never by column position, so BCDD can reorder or add columns.
-//   Section "Reglas del negocio": ID, Regla, Estado, Fuente, optional Ejemplo.
-//   Section "Requisitos":         ID, Requisito, Estado, ..., Reglas.
+// Reads a BCDD contract (bcdd/contrato.md) or the standalone rules file (cvdd/reglas.md) — read-only.
+// Tables are located by header name, never by column position, so BCDD can reorder or add columns.
+//   Section "Reglas del negocio": ID, Regla, Estado, Fuente, optional Ejemplo (both files, same parser).
+//   Section "Requisitos":         ID, Requisito, Estado, ..., Reglas (BCDD contract only).
+//   Section "Cambios":            cvdd/reglas.md only, read tolerantly (any lines under the heading).
 import { readFileSync } from 'node:fs';
 
 export class ContratoError extends Error {
@@ -43,14 +44,15 @@ function celdas(linea) {
 }
 
 // Finds the first table under the heading whose normalized title (without numbering) is `titulo`.
-function tablaDeSeccion(lineas, titulo, desde) {
+// `donde` completes the error messages: «en el contrato» for BCDD, «en las reglas» for cvdd/reglas.md.
+function tablaDeSeccion(lineas, titulo, desde, donde = 'el contrato') {
   let ini = -1;
   let nivel = 0;
   for (let i = desde; i < lineas.length; i++) {
     const m = /^(#{1,6})\s+(.*?)\s*$/.exec(lineas[i]);
     if (m && norm(m[2].replace(/^\d+(\.\d+)*\.?\s*/, '')) === titulo) { ini = i + 1; nivel = m[1].length; break; }
   }
-  if (ini === -1) throw new ContratoError(`no encontré la sección «${titulo}» en el contrato`);
+  if (ini === -1) throw new ContratoError(`no encontré la sección «${titulo}» en ${donde}`);
   const filas = [];
   for (let i = ini; i < lineas.length; i++) {
     const m = /^(#{1,6})\s/.exec(lineas[i]);
@@ -76,11 +78,11 @@ export function esEjemploAprobado(ejemplo) {
   return ejemplo !== undefined && !/\(\s*a confirmar\s*\)\s*\.?\s*$/i.test(ejemplo);
 }
 
-export function parseContrato(texto) {
-  const lineas = String(texto).replace(/^﻿/, '').split(/\r?\n/);
-  const { fm } = parseFrontmatter(lineas);
+const lineasDe = (texto) => String(texto).replace(/^﻿/, '').split(/\r?\n/);
 
-  const t3 = tablaDeSeccion(lineas, 'reglas del negocio', 0);
+// Section 3 of the BCDD contract and the rules table of cvdd/reglas.md share this parser.
+function leerReglasDelNegocio(lineas, donde) {
+  const t3 = tablaDeSeccion(lineas, 'reglas del negocio', 0, donde);
   const c3 = columnas(t3.cabecera, ['id', 'regla', 'estado'], 'Reglas del negocio');
   const iEj = t3.cabecera.indexOf('ejemplo');
   const rn = [];
@@ -97,6 +99,13 @@ export function parseContrato(texto) {
     }
     rn.push(r);
   }
+  return rn;
+}
+
+export function parseContrato(texto) {
+  const lineas = lineasDe(texto);
+  const { fm } = parseFrontmatter(lineas);
+  const rn = leerReglasDelNegocio(lineas, 'el contrato');
 
   const t4 = tablaDeSeccion(lineas, 'requisitos', 0);
   const c4 = columnas(t4.cabecera, ['id', 'requisito', 'estado', 'reglas'], 'Requisitos');
@@ -113,6 +122,37 @@ export function parseContrato(texto) {
   }
 
   return { bcdd: fm.bcdd ?? null, version: fm.version ?? null, estado: fm.estado ?? null, rn, req };
+}
+
+// The «Cambios» section of cvdd/reglas.md: `null` when the heading is missing; otherwise the non-empty
+// lines under it (whatever their shape: list, table or prose).
+function seccionCambios(lineas) {
+  let nivel = 0;
+  let ini = -1;
+  for (let i = 0; i < lineas.length; i++) {
+    const m = /^(#{1,6})\s+(.*?)\s*$/.exec(lineas[i]);
+    if (m && norm(m[2].replace(/^\d+(\.\d+)*\.?\s*/, '')) === 'cambios') { ini = i + 1; nivel = m[1].length; break; }
+  }
+  if (ini === -1) return null;
+  const out = [];
+  for (let i = ini; i < lineas.length; i++) {
+    const m = /^(#{1,6})\s/.exec(lineas[i]);
+    if (m && m[1].length <= nivel) break;
+    if (lineas[i].trim()) out.push(lineas[i].trim());
+  }
+  return out;
+}
+
+// cvdd/reglas.md: frontmatter `cvdd-reglas: 1` and `version: N`, the rules table of BCDD section 3, «## Cambios».
+export function parseReglas(texto) {
+  const lineas = lineasDe(texto);
+  const { fm } = parseFrontmatter(lineas);
+  return {
+    marca: fm['cvdd-reglas'] ?? null,
+    version: fm.version ?? null,
+    rn: leerReglasDelNegocio(lineas, 'las reglas'),
+    cambios: seccionCambios(lineas),
+  };
 }
 
 export function leerContrato(ruta) {

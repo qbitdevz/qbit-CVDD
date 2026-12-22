@@ -6,9 +6,10 @@ export function selectorAncla(ancla) {
   return `[data-cvdd-id="${String(ancla).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
 }
 
-// What contract text the journey covers, e.g. "REQ-03 · RN-02".
+// What contract text the journey covers, e.g. "REQ-03 · RN-02" (just "RN-02" when the rules are the
+// project's own: `contrato.req` is optional there).
 export function citaContrato(journey) {
-  return [journey.contrato.req, ...journey.contrato.rn].join(' · ');
+  return [journey.contrato.req, ...journey.contrato.rn].filter(Boolean).join(' · ');
 }
 
 // Test title: cites the journey id and the REQ/RN it covers (acceptance tests that cite the contract).

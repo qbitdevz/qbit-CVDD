@@ -1,7 +1,7 @@
 // Playwright runner for CVDD mode `test` (docs/cvdd.md §7): one @playwright/test test per journey.
 // Peer dependency: @playwright/test (not a dependency of the CVDD scripts).
 //
-// Configuration (env, set by ejemplos/distribuidora-norte/playwright.config.mjs):
+// Configuration (env, set by ejemplos/distribuidora-norte/cvdd/playwright.config.mjs):
 //   CVDD_RAIZ            project root that contains cvdd/ (default: current directory)
 //   CVDD_SIEMBRA         path of the seeding adapter, resolved against the current directory
 //                        (default: `siembra` of cvdd.yaml, relative to the root)

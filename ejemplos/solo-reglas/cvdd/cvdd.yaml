@@ -1,0 +1,7 @@
+cvdd: 1
+fuente: { tipo: propia, reglas: cvdd/reglas.md }   # modo aislado: sin BCDD, las reglas viven en cvdd/reglas.md
+roles: [cajero]
+idioma: es
+codigo: app
+sin_mision:
+  RN-02: "Depende de las promociones del mes y se prueba a mano."
