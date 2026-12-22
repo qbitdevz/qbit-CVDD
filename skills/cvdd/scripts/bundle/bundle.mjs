@@ -55,8 +55,9 @@ export function entradaJourney(journey, modo) {
   };
 }
 
-// → { ok, problemas } y, si todo es válido, `bundle` con { cvdd, modo, build, journeys }.
-export function construirBundle(raiz, { modo, build = null } = {}) {
+// → { ok, problemas } y, si todo es válido, `bundle` con { cvdd, modo, build, journeys } y, en `validacion`, `entorno`: el
+// entorno para el que se compiló (staging…), que la misión copia al resultado para la evidencia (docs/cvdd.md §8.2).
+export function construirBundle(raiz, { modo, build = null, entorno = null } = {}) {
   if (!MODOS_BUNDLE.includes(modo)) throw new Error(`el bundle se arma para ${MODOS_BUNDLE.join(' o ')}, no para «${modo}»`);
   const { config, problemas: deConfig } = cargarConfig(raiz);
   const problemas = deConfig.map((p) => `${p.archivo}: ${p.mensaje}`);
@@ -68,5 +69,5 @@ export function construirBundle(raiz, { modo, build = null } = {}) {
     .map((e) => e.journey)
     .filter((j) => j.modos.includes('ayuda') || (modo === 'validacion' && j.modos.includes('mision')))
     .map((j) => entradaJourney(j, modo));
-  return { ok: true, problemas, bundle: { cvdd: 1, modo, build, journeys } };
+  return { ok: true, problemas, bundle: { cvdd: 1, modo, build, ...(modo === 'validacion' ? { entorno } : {}), journeys } };
 }

@@ -145,3 +145,11 @@ test('la huella del bundle es la del journey, y es la misma sea cual sea el modo
   assert.equal(entradaJourney(j, 'validacion').huella, huellaJourney(j));
   assert.equal(leer(dir, 'cvdd/journeys/vendedor/J-01.yaml').includes('huella'), false);
 });
+
+test('v0.3: el bundle de validacion lleva el entorno del build (para la evidencia); el de ayuda no lo lleva', () => {
+  const dir = copiarEjemplo();
+  const v = construirBundle(dir, { modo: 'validacion', build: 'abc123', entorno: 'staging' }).bundle;
+  assert.equal(v.entorno, 'staging');
+  assert.equal(construirBundle(dir, { modo: 'validacion', build: 'abc123' }).bundle.entorno, null);
+  assert.equal('entorno' in construirBundle(dir, { modo: 'ayuda', entorno: 'staging' }).bundle, false);
+});

@@ -46,14 +46,18 @@ export function principal(argv, env = process.env) {
   if (modo === 'off') return 0;
 
   let build = null;
+  let entorno = null;
   try {
     verificarBuild({ modo, para: a.para, etiqueta: '--para', raiz, env });
-    if (modo === 'validacion') build = exigirBuild(idBuild({ raiz, env }));
+    if (modo === 'validacion') {
+      build = exigirBuild(idBuild({ raiz, env }));
+      entorno = a.para.trim().normalize('NFC').toLowerCase(); // `verificarBuild` ya comprobó que está en la lista
+    }
   } catch (e) {
     process.stderr.write(`${e.message}\n`);
     return 1;
   }
-  const r = construirBundle(raiz, { modo, build });
+  const r = construirBundle(raiz, { modo, build, entorno });
   if (!r.ok) {
     process.stderr.write(`CVDD: los journeys no son válidos, no se generó nada:\n${r.problemas.map((p) => `  · ${p}`).join('\n')}\n`);
     return 1;

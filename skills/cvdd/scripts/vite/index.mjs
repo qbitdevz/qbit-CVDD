@@ -36,9 +36,10 @@ function moduloVirtual(modo, bundle) {
     `import { arrancar } from '${VIRTUAL}/arranque';`,
     `export const modo = ${aJs(modo)};`,
     `export const build = ${aJs(bundle.build)};`,
+    ...(mision ? [`export const entorno = ${aJs(bundle.entorno)};`] : []),
     `export const journeys = ${aJs(bundle.journeys)};`,
     `export { iniciarTour${mision ? ', iniciarMision' : ''} };`,
-    `arrancar({ modo, build, journeys, iniciarTour${mision ? ', iniciarMision' : ''} });`,
+    `arrancar({ modo, build, ${mision ? 'entorno, ' : ''}journeys, iniciarTour${mision ? ', iniciarMision' : ''} });`,
     '',
   ].join('\n');
 }
@@ -59,7 +60,12 @@ export function cvdd({ raiz = process.cwd(), modo, build, entorno, esProduccion 
         ...(efectivo === 'validacion' ? { produccion: esProduccion({ mode, command }) } : {}),
       });
       if (efectivo !== 'off') {
-        const r = construirBundle(raiz, { modo: efectivo, build: efectivo === 'validacion' ? exigirBuild(build != null ? validarIdBuild(build, 'opción build') : idBuild({ raiz, env })) : null });
+        const r = construirBundle(raiz, {
+          modo: efectivo,
+          build: efectivo === 'validacion' ? exigirBuild(build != null ? validarIdBuild(build, 'opción build') : idBuild({ raiz, env })) : null,
+          // El entorno del build (el `mode` de Vite, ya aceptado por `verificarBuild`): va en la evidencia de cada misión.
+          entorno: efectivo === 'validacion' ? mode.trim().normalize('NFC').toLowerCase() : null,
+        });
         if (!r.ok) throw new Error(`CVDD: los journeys no son válidos, no se generó nada:\n${r.problemas.map((p) => `  · ${p}`).join('\n')}`);
         bundle = r.bundle;
         if (bundle.journeys.length === 0) {
