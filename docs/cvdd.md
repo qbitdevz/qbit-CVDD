@@ -519,7 +519,8 @@ Cómo se comprueba (v0.2):
 - Cada corrida del runner de Playwright deja un registro por journey en `test-results/cvdd/J-NN.json`
   (o en la carpeta de `CVDD_CORRIDAS`): `{ cvdd, journey, build, huella, resultado, fecha }`. Es salida de
   ejecución: no se versiona. Una corrida nueva reemplaza a la anterior, así que si ahora falla deja de valer
-  la que había pasado.
+  la que había pasado. (Una corrida que pasó deja además una copia en `J-NN.ok.json`, que solo usa el informe
+  de fricción como referencia de tiempo, sección 10.2: no habilita ninguna misión.)
 - El **build** es `CVDD_BUILD` (en CI, el commit) o, sin ella, el commit de git abreviado; con cambios
   sin confirmar termina en `+sucio`. Un build `+sucio` o sin id no se ofrece nunca. Un `CVDD_BUILD` que no es un
   id válido (letras, números y `. _ + -`, hasta 64 caracteres) o un `--build` inválido es un error de una línea
@@ -809,9 +810,10 @@ Con `CVDD_MODO=ayuda` (mode «production» incluido) la aplicación puede mostra
 | Llamada | Qué hace |
 |---|---|
 | `cvdd.ayuda(id)` | Lanza el tour del journey `id` (tiene que tener modo `ayuda`; si no, error). Con `{ primeraVez: true }` lo lanza solo si la persona no lo completó antes y devuelve `null` si ya lo hizo. |
-| `cvdd.ayuda()` | La ayuda de **esta pantalla**: los journeys de `ayuda` cuya `ruta` es la de la página. Con uno, lo lanza; con varios, abre un menú que dice cuáles ya hizo la persona; sin ninguno, avisa en la consola. |
+| `cvdd.ayuda()` | La ayuda de **esta pantalla**: los journeys de `ayuda` cuya `ruta` es la de la página. Con uno, lo lanza; con varios, abre un menú (**uno a la vez**: si ya hay uno abierto, es ese) que dice cuáles ya hizo la persona; sin ninguno, avisa en la consola. Lo que la persona elige del menú **corre aunque ya lo haya hecho**. |
+| `cvdd.ayuda(undefined, { primeraVez: true })` (o `cvdd.ayuda({ primeraVez: true })`) | La ayuda de esta pantalla ofrecida **solo si falta algo**: `primeraVez` filtra lo que se ofrece solo, no lo que la persona pide. Si ya completó todos los recorridos de la pantalla devuelve `null` y no abre nada; si le falta uno, lo lanza; si le faltan varios, el menú trae solo esos. |
 | `cvdd.yaVisto(id)` | `true` si la persona completó ese tour (por ejemplo, para quitar una insignia). |
-| `cvdd.usuario(id)` | Dice quién es la persona: lo que se recuerda es **por usuario**. Sin esto es un solo cajón del navegador. El id es solo la clave local: nunca se envía. |
+| `cvdd.usuario(id)` | Dice quién es la persona: lo que se recuerda es **por usuario**. Sin esto es un solo cajón del navegador. El id es solo la clave local: nunca se envía. Tiene que ser un texto no vacío (o un número): `undefined`, `null`, `''` u otra cosa se rechaza con un aviso en la consola (`CVDD: cvdd.usuario(id) necesita un identificador de texto no vacío (o un número); se sigue con el usuario anterior.`) y el usuario sigue siendo el de antes. Si ya se ofreció una novedad, se vuelve a decidir para esta persona (abajo). |
 | `cvdd.ofrecerNovedad()` | Vuelve a buscar la novedad de esta pantalla (para una SPA que cambia de pantalla sin recargar). Al cargar la página se hace solo. |
 | `cvdd.iniciarTour(id, opciones)` | Como antes (`alTerminar`, `alAbandonar`); ahora también recuerda el tour completado y avisa a la telemetría. |
 | `cvdd.consentir()`, `cvdd.retirarConsentimiento()`, `cvdd.configurarTelemetria({ cliente, consentimiento })` | La telemetría (sección 10). |
@@ -830,6 +832,13 @@ persona escribió. Sin `localStorage` (modo privado, cuota llena, datos rotos) r
   línea por cambio que empieza con su fecha (`- 2026-12-12 · RN-02 ahora no se suma a otra promoción`; también en tabla, con un `vN` antes de la fecha si lo lleva).
 - Una entrada «**(redacción)**» (en su título: toda la entrada; en una línea: solo esa línea) **no es una novedad**, igual que las marcas internas de BCDD «Diferencia detectada»,
   «Contradicción atajada», «construido a riesgo» y «Línea base».
+- **Solo las líneas de cambio, y solo su descripción** (en un contrato BCDD). Una línea es un cambio si lleva una de las etiquetas con que BCDD los escribe: «Nuevo»/«Nueva», «Modificado»/«Modificada», «Eliminado»/«Eliminada»,
+  «Regla modificada», «Regla nueva», «Regla eliminada», «Requisito nuevo/modificado/eliminado» y «Pasa a fuera de alcance» (sin distinguir mayúsculas ni tildes). Todo lo demás que BCDD o el equipo anotan en Cambios
+  **nunca llega a producción**: la aprobación del equipo o del cliente (`- Aprobado por el cliente: RN-02 y REQ-03 · Juan Pérez · mail · v3`), las entregas, las líneas sin etiqueta y cualquier línea con un nombre, un medio
+  («· mail», «· reunión», «· WhatsApp»…) o una versión («· v3») al final. De una línea de cambio solo viaja el texto de la descripción: lo que sigue a un « · » no. En modo `propia` (las líneas no llevan etiqueta) no cuentan las que
+  empiezan con «Aprobado…», «Entregado…», «Confirmó…» o «Aprobación del cliente/del equipo…», ni las que llevan medio o versión. Una línea también termina en U+2028, U+2029 y U+0085, no solo en el salto de línea: lo que sigue es otra
+  línea, con su etiqueta. **BCDD no define marcas de cambio en inglés** (la sección se lee como `## 5. Changes`, pero sus etiquetas son las de arriba): una entrada con etiquetas en inglés (`New:`, `Modified:`) no produce
+  novedades de texto.
 - Una línea de una entrada **que cita una RN o un REQ que cita un journey con modo `ayuda`** (con la tabla de equivalencias de ID, un ID viejo y el nuevo son el mismo) es una novedad de
   ese journey. El journey muestra una pantalla «Novedad» antes de sus pasos: el texto sale de la línea, sin los ID ni la etiqueta, con «Cambió:», «Nuevo:» o «Se quitó:» delante
   (`Cambió: pasa de aviso a aprobación obligatoria.`), hasta tres líneas por versión.
@@ -841,7 +850,12 @@ persona escribió. Sin `localStorage` (modo privado, cuota llena, datos rotos) r
   `orden` es el número de versión (modo `propia`: la fecha como AAAAMMDD).
 - **Una vez por persona y por versión.** Al cargar una pantalla se ofrece, como máximo una a la vez, la novedad de un journey de `ayuda` de esa ruta con «Ver cómo funciona» (el tour,
   que empieza por la pantalla de la novedad) o «Ahora no»; cualquiera de las dos la da por vista. Quien ya vio la versión N de ese journey ve lo de las siguientes, juntas. Quien nunca
-  vio ninguna ve solo lo de la **última** versión del contrato (no se le cuenta la historia de una pantalla que recién conoce). Cerrar la pantalla de la novedad no es abandonar el paso 1.
+  vio ninguna ve solo lo de la **última** versión del contrato (no se le cuenta la historia de una pantalla que recién conoce). Cerrar la pantalla de la novedad no es abandonar el paso 1 (y la novedad
+  queda vista); cerrar el tour de una novedad ya empezado sí es abandonar el paso que seguía, con `modo: novedad`.
+- **Se decide para la persona que se conoce al mostrarla.** La novedad se elige al cargar la página, y la aplicación suele saber quién es la persona un poco después (`cvdd.usuario(id)`). Cuando lo dice, CVDD
+  vuelve a decidir para esa persona: si ya vio esa versión, **retira el aviso** (no se queda en pantalla ni vuelve a salir en la carga siguiente); si le toca otro, lo cambia; si le toca el mismo, lo deja
+  como está; y si ya empezó el tour de la novedad, no lo interrumpe ni abre otro aviso encima. Lo que la persona responde queda anotado para **ella**, no para «anonimo». Conviene llamar a
+  `cvdd.usuario(id)` apenas se sepa quién es: hasta entonces se ve el aviso de quien no se sabe quién es (un destello si la respuesta tarda).
 
 #### Receta genérica (webpack, Next, esbuild)
 
@@ -1079,16 +1093,19 @@ Reglas:
 
 - **Cliente.** CVDD no agrega ninguna dependencia de analítica: usa el cliente de PostHog que la aplicación ya tiene (`window.posthog`) o el que le pase con
   `cvdd.configurarTelemetria({ cliente })`. De todo el cliente solo llama `capture(evento, propiedades)`; no toca la grabación de sesión (sigue como la dejó la
-  aplicación: desactivada por defecto), ni `identify`, ni el opt-in o el opt-out. Si la persona se dio de baja en PostHog (`has_opted_out_capturing()`), no envía. Sin cliente, o con
+  aplicación: desactivada por defecto), ni `identify`, ni el opt-in o el opt-out. Si la persona se dio de baja en PostHog (`has_opted_out_capturing()` devuelve **cualquier valor verdadero**, no solo `true`; si lanza, tampoco se envía), no envía. Sin cliente, o con
   uno que falla, no pasa nada y nunca lanza. La telemetría solo existe si `cvdd.yaml` pide `telemetria: { proveedor: posthog, consentimiento: requerido }` (sección 4.1).
 - **Consentimiento previo.** CVDD no muestra ningún cartel de consentimiento: es de la aplicación, que lo guarda según la ley aplicable. Hasta que la aplicación llame
-  `cvdd.consentir()` no se envía nada; `cvdd.retirarConsentimiento()` lo corta en el acto. Lo que pasa antes **no se guarda ni se reenvía** después. Si la aplicación ya tiene su gestor de
+  `cvdd.consentir()` no se envía nada **ni se lee ninguna propiedad del cliente** (ni siquiera para ver si tiene `capture`); `cvdd.retirarConsentimiento()` lo corta en el acto y **gana siempre,
+  también con una función `consentimiento`**, hasta que se vuelva a llamar a `cvdd.consentir()`. Lo que pasa antes **no se guarda ni se reenvía** después. Si la aplicación ya tiene su gestor de
   consentimiento, `cvdd.configurarTelemetria({ consentimiento: () => gestor.acepto('analitica') })` lo consulta en cada envío y tiene que devolver exactamente `true` (cualquier otra
-  cosa, o un error, es «no»; con esa función, `consentir()` no cuenta).
+  cosa, o un error, es «no»; con esa función, `consentir()` solo levanta un `retirarConsentimiento()` anterior; no reemplaza lo que dice la función. `configurarTelemetria({ consentimiento: null })` vuelve a depender de `consentir()`).
 - **Qué se envía.** Una lista cerrada de propiedades, armada en `runtime/telemetria.mjs`: `journey` (`J-01`), `modo` (`ayuda`, `novedad` o `mision`), `paso` (la posición, desde 1, como
   «Paso 1 de 4»), `ancla` (el `data-cvdd-id` del paso), `ms` (lo que tardó el paso, entero) y, en la misión, `resultado` y `duracion_s`. **Nunca** se envían valores tipeados: lo que la
   persona escribe o elige, el `valor` y el `dice` del paso, la cita, lo que se vio, el nombre y el rol de quien hace la misión no tienen por dónde entrar (se prueba escribiendo un
-  secreto en un paso `cambio` y revisando cada llamada al cliente).
+  secreto en un paso `cambio` y revisando cada llamada al cliente, en un navegador real con un cliente que anota todo lo que se le hace). Cada evento lleva **exactamente** estas propiedades y ninguna más:
+  `cvdd_journey_iniciado` → `journey`, `modo`; `cvdd_paso_completado` → `journey`, `modo`, `paso`, `ancla`, `ms`; `cvdd_journey_abandonado` → `journey`, `modo`, `paso`, `ancla`;
+  `cvdd_mision_resultado` → `journey`, `modo`, `resultado`, `duracion_s`. El evento de la misión **no sale sin un `resultado` válido** (`aprobada`, `no_cumple` o `no_es_lo_que_quiero`): journey y modo no bastan.
 
 ```js
 posthog.capture('cvdd_journey_iniciado',   { journey: 'J-01', modo: 'ayuda' });
@@ -1098,7 +1115,8 @@ posthog.capture('cvdd_mision_resultado',   { journey: 'J-01', modo: 'mision', re
 ```
 
   `cvdd_journey_abandonado` lleva el paso que la persona no llegó a hacer. Cerrar la guía con todos los pasos hechos (la pantalla final del tour) o la pantalla inicial de una novedad
-  no es un abandono. `cvdd_mision_resultado` es del build de `validacion`: el de producción no lleva ni el nombre.
+  no es un abandono (la pantalla en que estaba la persona la dice Driver.js al cerrar: cerrar el tour de una novedad justo después de «Empezar» sí es abandonar el paso 1).
+  `cvdd_mision_resultado` es del build de `validacion`: el de producción no lleva ni el nombre.
 
 ### 10.2 Fricción en el informe (v0.4)
 
@@ -1118,20 +1136,25 @@ posthog.capture('cvdd_mision_resultado',   { journey: 'J-01', modo: 'mision', re
   ```
 
   Un evento de CVDD que no cumple la forma de arriba se cuenta como «que no se entendió» y no se usa. Un archivo que no es de eventos o no se puede leer: `✖ No se pudo leer --eventos …`, salida 1, sin
-  informe a medias (hasta 100 MB).
+  informe a medias (hasta 100 MB, medidos en **bytes**, antes de leerlo entero). En un archivo con un evento por línea, **una línea que no se pueda leer no tira el archivo**: se cuenta como ilegible
+  (`friccion.eventos.ilegibles` en `--json`; en el texto, `…, 2 líneas que no se pudieron leer`) y las demás valen; solo si ninguna se entiende es un error.
 - **Referencia de un paso** («sale de las corridas en modo test y de las primeras misiones, no de una estimación»): la **mediana** de lo que tardó ese paso en las **primeras 5 misiones**
-  (eventos `modo: mision`, por fecha) y, mientras no haya misiones, la de la última **corrida en modo `test`** que pasó. Cada corrida del runner de Playwright guarda en su registro
-  (`test-results/cvdd/J-NN.json`) lo que tardó cada paso (`pasos: [{ ancla, ms }]`). Una corrida automática es más rápida que una persona: el informe dice cuándo la referencia sale de ahí y que
+  (eventos `modo: mision`, por fecha) y, mientras no haya misiones, la de la última **corrida en modo `test`** que pasó (**aunque después haya fallado otra**: la regla de publicación de 7.1 mira
+  la última corrida de todas, pero la referencia de tiempo no se pierde porque la siguiente falle). Cada corrida del runner de Playwright guarda en su registro
+  (`test-results/cvdd/J-NN.json`) lo que tardó cada paso (`pasos: [{ ancla, ms }]`), y una corrida que pasó deja además una copia en `J-NN.ok.json` que la siguiente corrida no pisa si falla. Una corrida automática es más rápida que una persona: el informe dice cuándo la referencia sale de ahí y que
   entonces es orientativa; con las primeras misiones pasa a ser la de ellas.
 - **Observado:** la mediana de lo que tardó el paso en el resto de los eventos (las demás misiones y los tours). **Fricción por tiempo** si es **más del triple** de la referencia (exactamente el triple no cuenta).
+  Una referencia **menor de 100 ms se toma como 100 ms** para esta regla (con una de 0 ms nada podría marcarse nunca, y por debajo de eso la diferencia es ruido de medición): el informe muestra la referencia
+  real y dice cuando usó el mínimo (`…más del triple de su referencia de 0 ms (primeras misiones; se toma 100 ms como mínimo)`); en `--json`, `referencia` es la real y `referenciaUsada` la que se usó. El texto dice «más del triple»
+  y no una cantidad de veces (3001 ms sobre 1000 ms no es «3 veces»); `veces` en `--json` es el cociente exacto.
 - **Abandono de un paso:** de quienes llegaron a él (lo hicieron o lo dejaron), cuántos lo dejaron. **Fricción por abandono** si es **mayor al 20%** (el 20% justo no cuenta). El informe muestra cuántos fueron
   (`33,3 % (2 de 6)`): con pocos datos el porcentaje no es confiable.
 - **Sin eventos** el informe dice qué no puede calcular (el tiempo observado y el abandono) y muestra la referencia que hay en las corridas; con `--json`, `friccion.porPaso` lleva una fila por paso con
-  `referencia`, `observado`, `veces`, `abandono` y `marcas`, y `friccion.eventos` es `null`. Las opciones: `--eventos <archivo.json>` y `--corridas <carpeta>` (por defecto `test-results/cvdd` o `CVDD_CORRIDAS`).
+  `referencia`, `referenciaUsada`, `observado`, `veces`, `abandono` y `marcas`, y `friccion.eventos` es `null`. Las opciones: `--eventos <archivo.json>` y `--corridas <carpeta>` (por defecto `test-results/cvdd` o `CVDD_CORRIDAS`).
 
 ```
 Fricción por paso (eventos: eventos.json · 18 de CVDD, 0 que no se entendieron; la referencia sale de las primeras 5 misiones y, hasta que las haya, de la última corrida en modo test):
-  ⚠ J-01 · paso 1 «btn-nuevo-pedido»: tarda 3500 ms (mediana de 3), 3,5 veces su referencia de 1000 ms (primeras misiones).
+  ⚠ J-01 · paso 1 «btn-nuevo-pedido»: tarda 3500 ms (mediana de 3), más del triple de su referencia de 1000 ms (primeras misiones).
   ⚠ J-01 · paso 2 «sel-comprador»: abandono de 33,3 % (2 de 6).
   El otro paso con datos no pasa del triple de su referencia ni del 20 % de abandono.
   Las referencias de J-01 · paso 2 y J-01 · paso 3 salen de corridas en modo test, más rápidas que una persona: son orientativas hasta que haya misiones.
