@@ -11,12 +11,15 @@ const leerAncla = (ancla) => document.querySelector(selectorAncla(ancla))?.textC
 // iniciarMision(journey, opciones)
 //   alTerminar(resultado)  la misión terminó: aprobada, no_cumple o no_es_lo_que_quiero (ver armarResultado).
 //   alAbandonar(info)      la persona cerró la guía antes del final; no es un resultado.
-//   alFriccion(items)      se pasó un límite del journey (`limites`): tiempo o errores tolerados.
+//   alFriccion(items)      se pasó un límite del journey (`limites`): tiempo o errores tolerados. El tiempo es el de los
+//                          pasos guiados: se detiene al terminar el último, decidir y escribir la cita no cuentan.
+//   alError(error)         algo falló al cerrar la misión (comprobación, panel o `alTerminar`): se quita el panel y
+//                          `terminada` se cumple con null.
 //   build                  identificador del build, para la evidencia.
 //   esperaMs               cuánto esperar a que la pantalla muestre el resultado del último paso (3000).
 // → { terminada, cancelar }; `terminada` se cumple con el resultado, o con null si la persona abandonó o se canceló.
 export function iniciarMision(journey, opciones = {}) {
-  const { alTerminar, alAbandonar, alFriccion, build = null, esperaMs = 3000, ahora = Date.now, contenedor = document.body } = opciones;
+  const { alTerminar, alAbandonar, alFriccion, alError, build = null, esperaMs = 3000, ahora = Date.now, contenedor = document.body } = opciones;
   if (!journey?.modos?.includes('mision')) {
     throw new Error(`El journey ${journey?.id ?? '(sin id)'} no tiene modo «mision»: no se puede hacer como misión.`);
   }
@@ -33,8 +36,9 @@ export function iniciarMision(journey, opciones = {}) {
   const maxMs = typeof journey.limites?.tiempo_maximo_s === 'number' ? journey.limites.tiempo_maximo_s * 1000 : null;
   const reloj = maxMs === null ? null : setTimeout(() => avisarFriccion(control.revisar()), maxMs + 50);
 
+  let salir = () => {};
   const terminada = new Promise((resolver) => {
-    const salir = (valor) => {
+    salir = (valor) => {
       clearTimeout(reloj);
       resolver(valor);
     };
@@ -45,7 +49,11 @@ export function iniciarMision(journey, opciones = {}) {
         alAbandonar?.({ cvdd: 1, modo: 'mision', journey: journey.id, pasos });
         return salir(null);
       }
+      // Terminó el último paso: el tiempo de la misión se cuenta hasta aquí.
+      clearTimeout(reloj);
+      avisarFriccion(control.detener());
       const comprobaciones = await esperarComprobacion(journey.comprobacion, leerAncla, { esperaMs, ahora });
+      if (cancelada) return salir(null); // se canceló mientras se esperaba la pantalla: no abrir ningún panel
       let eleccion;
       let cita = '';
       if (comprobaciones.every((c) => c.ok)) {
@@ -54,7 +62,6 @@ export function iniciarMision(journey, opciones = {}) {
       if (cancelada) return salir(null);
       const resultado = decidirResultado({ comprobaciones, eleccion });
       const cierre = control.cerrar();
-      avisarFriccion([]);
       const r = armarResultado({
         journey, build, resultado, cita: resultado === 'no_cumple' ? '' : cita, comprobaciones, pasos,
         cierre, inicio, fin: new Date(ahora()).toISOString(),
@@ -69,16 +76,26 @@ export function iniciarMision(journey, opciones = {}) {
       exigirValor: true,
       ahora,
       alError: () => avisarFriccion(control.registrarError()),
-      alFin: (info) => { alFin(info).catch((e) => { console.error(e); salir(null); }); },
+      alFin: (info) => {
+        alFin(info).catch((e) => {
+          console.error(e);
+          panel.quitar();
+          alError?.(e);
+          salir(null);
+        });
+      },
     }));
   });
 
   return {
     terminada,
+    // Cancela la misión en cualquier momento (también con el panel de decisión abierto): quita el panel, apaga el reloj
+    // y cumple `terminada` con null.
     cancelar() {
       cancelada = true;
       cancelarGuia();
       panel.quitar();
+      salir(null);
     },
   };
 }

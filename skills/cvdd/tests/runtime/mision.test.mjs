@@ -3,12 +3,14 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { registrarCorrida } from '../../scripts/playwright/publicacion.mjs';
 import { construirBundle } from '../../scripts/bundle/bundle.mjs';
 import { abrirSesion, formatearPreparacion, prepararMisiones } from '../../scripts/mision.mjs';
+import { cargarAdaptador } from '../../scripts/playwright/siembra.mjs';
 import { levantarDemo } from './demo.mjs';
-import { carpetaTemporal, escribir, journeyYaml, limpiar, reemplazar, RAIZ_REPO } from './helpers.mjs';
+import { carpetaTemporal, copiarEjemplo, escribir, journeyYaml, limpiar, reemplazar, RAIZ_REPO } from './helpers.mjs';
 
 const CLI = join(RAIZ_REPO, 'skills', 'cvdd', 'scripts', 'mision.mjs');
 const BUILD = 'build-1';
@@ -43,8 +45,8 @@ test('preparar: con J-01 pasada en test sobre el mismo build, la ofrece y arma e
   assert.match(texto, /Mensaje para el cliente:/);
   assert.match(texto, /Preparamos una prueba corta de lo que acordamos/);
   assert.match(texto, /· Un pedido que supera el crédito espera al encargado: \{enlace de la sesión\}/);
-  // Las advertencias del lint (contrato en borrador) se muestran, no cortan.
-  assert.match(texto, /^! bcdd\/contrato\.md: El contrato está en borrador: no ofrecer misiones al cliente todavía\.$/m);
+  // Las advertencias del lint (aquí, los datos que propuso el agente) se muestran, no cortan.
+  assert.match(texto, /^! J-01: usa datos propuestos por el agente/m);
 });
 
 test('preparar: sin corrida en modo test no se ofrece ninguna misión y se dice por qué', async () => {
@@ -103,9 +105,8 @@ test('preparar --dist: lo que se ofrece es lo que el build de misión trae (buil
   const p = await prepararMisiones({ raiz, env: { ...env, CVDD_BUILD: undefined }, dist: demo.salida });
   assert.equal(p.build, BUILD);
   assert.equal(p.ok, true);
-  // Una corrida hecha sobre otro build que el del dist no vale.
-  const otra = await prepararMisiones({ raiz, env: { ...env, CVDD_BUILD: undefined }, dist: demo.salida, build: 'otro' });
-  assert.equal(otra.ok, true, 'con --dist manda el build del dist, no --build');
+  // --build con el mismo id que el dist no cambia nada.
+  assert.equal((await prepararMisiones({ raiz, env, dist: demo.salida, build: BUILD })).ok, true);
   const sinDist = await prepararMisiones({ raiz, env, dist: join(carpetaTemporal(), 'no-hay') });
   assert.equal(sinDist.ok, false);
   assert.match(formatearPreparacion(sinDist), /✖ no se pudo leer cvdd\/misiones\.json en .*: ¿es un build de validacion\?/);
@@ -117,6 +118,132 @@ test('preparar: sin id de build no se ofrece nada', async () => {
   // La carpeta del ejemplo no es un repositorio git: no hay forma de saber el build.
   assert.equal(p.ok, false);
   assert.match(formatearPreparacion(p), /✖ J-01: no se sabe cuál es el build/);
+});
+
+test('preparar --dist con --build distinto del build del dist es un error (no se calla cuál manda)', async () => {
+  const { raiz, env, demo } = await montar();
+  const p = await prepararMisiones({ raiz, env, dist: demo.salida, build: 'otro' });
+  assert.equal(p.ok, false);
+  assert.deepEqual(p.misiones, []);
+  assert.deepEqual(p.errores, ['--build «otro» no coincide con el build de --dist («build-1»): usá solo --dist, o compilá y probá el build que querés ofrecer.']);
+  assert.match(formatearPreparacion(p), /^✖ --build «otro» no coincide con el build de --dist \(«build-1»\)/m);
+});
+
+test('preparar --dist: un build de misión sin id de build no ofrece nada', async () => {
+  const { raiz, env, demo } = await montar();
+  const ruta = join(demo.salida, 'cvdd', 'misiones.json');
+  const m = JSON.parse(readFileSync(ruta, 'utf8'));
+  writeFileSync(ruta, JSON.stringify({ ...m, build: null }));
+  const p = await prepararMisiones({ raiz, env, dist: demo.salida });
+  assert.equal(p.ok, false);
+  assert.match(formatearPreparacion(p), /^✖ J-01: no se sabe cuál es el build/m);
+});
+
+const MOTIVO_CAMBIO_DIST = 'J-01: el journey cambió después de compilar el build (--dist): los datos de prueba y el enlace saldrían de la versión actual y no de la que se probó. Compilá otra vez con CVDD_MODO=validacion y corré los journeys sobre ese build.';
+
+test('D1: con --dist, si cambian los datos o la ruta del journey después del build no se ofrece, y la sesión no crea nada', async () => {
+  const { raiz, env, demo } = await montar();
+  // Las corridas y el dist hablan de la versión original; el YAML de hoy ya no es esa.
+  reemplazar(raiz, 'cvdd/journeys/vendedor/J-01.yaml', 'cantidad: 5 ', 'cantidad: 7 ');
+  reemplazar(raiz, 'cvdd/journeys/vendedor/J-01.yaml', 'espera: "El pedido queda', 'ruta: "/otra-pantalla"\nespera: "El pedido queda');
+  const p = await prepararMisiones({ raiz, env, dist: demo.salida });
+  assert.equal(p.ok, false);
+  assert.deepEqual(p.misiones.map((m) => [m.id, m.ok, m.motivo]), [['J-01', false, MOTIVO_CAMBIO_DIST]]);
+  assert.ok(formatearPreparacion(p).split('\n').includes(`✖ ${MOTIVO_CAMBIO_DIST}`));
+  const llamadas = [];
+  const cargar = async () => ({ async crear(j) { llamadas.push(['crear', j.id]); return { id: 'x', acceso: demo.url }; }, async descartar(id) { llamadas.push(['descartar', id]); } });
+  await assert.rejects(abrirSesion({ raiz, env, dist: demo.salida, cargar }), (e) => {
+    assert.equal(e.message, `no hay ninguna misión para ofrecer:\n  · ${MOTIVO_CAMBIO_DIST}`);
+    return true;
+  });
+  assert.deepEqual(llamadas, [], 'crear nunca se llamó');
+});
+
+test('D1: con --dist y el journey intacto, la misión se ofrece y siembra los datos del build probado', async () => {
+  const { raiz, env, demo } = await montar();
+  const sesion = await abrirSesion({ raiz, env, dist: demo.salida });
+  assert.equal(sesion.enlaces.length, 1);
+  await sesion.descartar();
+});
+
+test('D1: sin --dist (se ofrece el YAML de hoy), cambiar los datos después de la corrida sigue siendo «el journey cambió después de la corrida»', async () => {
+  const { raiz, env } = await montar();
+  reemplazar(raiz, 'cvdd/journeys/vendedor/J-01.yaml', 'cantidad: 5 ', 'cantidad: 7 ');
+  assert.match(formatearPreparacion(await prepararMisiones({ raiz, env })), /✖ J-01: el journey cambió después de la corrida en modo test/);
+});
+
+const aBorrador = (dir) => reemplazar(dir, 'bcdd/contrato.md', 'estado: aprobado', 'estado: borrador');
+const MOTIVO_BORRADOR = 'J-01: el contrato BCDD (bcdd/contrato.md) está en borrador: no se ofrece la misión al cliente hasta que se apruebe.';
+
+test('borrador: mientras el contrato BCDD está en borrador no se ofrece ninguna misión, y el motivo lo dice por misión', async () => {
+  const { raiz, env } = await montar({ mutar: aBorrador });
+  const p = await prepararMisiones({ raiz, env });
+  assert.equal(p.ok, false);
+  assert.deepEqual(p.misiones.map((m) => [m.id, m.ok, m.motivo]), [['J-01', false, MOTIVO_BORRADOR]]);
+  const texto = formatearPreparacion(p);
+  assert.match(texto, /^! bcdd\/contrato\.md: El contrato está en borrador: no ofrecer misiones al cliente todavía\.$/m);
+  assert.match(texto, new RegExp(`^✖ ${MOTIVO_BORRADOR.replace(/[()./]/g, '\\$&')}$`, 'm'));
+  assert.match(texto, /^0 misiones listas para ofrecer, 1 que no se ofrece\.$/m);
+  assert.equal(texto.includes('Mensaje para el cliente'), false);
+});
+
+test('borrador: sesion no abre ningún espacio (ni carga la siembra)', async () => {
+  const { raiz, env } = await montar({ mutar: aBorrador });
+  let cargada = false;
+  await assert.rejects(abrirSesion({ raiz, env, cargar: async () => { cargada = true; } }), new RegExp(`no hay ninguna misión para ofrecer:[\\s\\S]*${MOTIVO_BORRADOR.slice(0, 50).replace(/[()./]/g, '\\$&')}`));
+  assert.equal(cargada, false);
+});
+
+test('borrador: con una misión que ya no está en borrador (contrato aprobado) todo sigue igual', async () => {
+  const { raiz, env } = await montar();
+  assert.equal((await prepararMisiones({ raiz, env })).ok, true);
+});
+
+test('borrador: el modo propia (reglas.md) no tiene estado de contrato y sus misiones se ofrecen', async () => {
+  const raiz = carpetaTemporal();
+  cpSync(join(RAIZ_REPO, 'ejemplos', 'solo-reglas'), raiz, { recursive: true });
+  const corridas = join(carpetaTemporal(), 'c');
+  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD });
+  assert.deepEqual(bundle.journeys.map((j) => j.id), ['J-01']);
+  for (const j of bundle.journeys) registrarCorrida({ dir: corridas, journey: j.id, huella: j.huella, build: BUILD, resultado: 'passed' });
+  const p = await prepararMisiones({ raiz, env: { CVDD_BUILD: BUILD, CVDD_CORRIDAS: corridas }, entorno: 'http://127.0.0.1:4173' });
+  assert.deepEqual(p.misiones.map((m) => [m.id, m.ok]), [['J-01', true]]);
+  assert.equal(p.ok, true);
+});
+
+test('--journey: elige una de dos misiones listas y crea un solo espacio', async () => {
+  const { raiz, env, demo } = await montar({ mutar: (dir) => escribir(dir, 'cvdd/journeys/vendedor/J-02.yaml', journeyYaml({ id: 'J-02', modos: ['mision'] })) });
+  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD });
+  for (const j of bundle.journeys) registrarCorrida({ dir: env.CVDD_CORRIDAS, journey: j.id, huella: j.huella, build: BUILD, resultado: 'passed' });
+  const creados = [];
+  const cargar = async (opts) => {
+    const real = await cargarAdaptador(opts);
+    return { async crear(j) { const r = await real.crear(j); creados.push(j.id); return r; }, descartar: (id) => real.descartar(id) };
+  };
+  const todas = await abrirSesion({ raiz, env, cargar });
+  assert.deepEqual(todas.enlaces.map((e) => e.id), ['J-01', 'J-02']);
+  await todas.descartar();
+  creados.length = 0;
+  const sesion = await abrirSesion({ raiz, env, ids: ['J-02'], cargar });
+  assert.deepEqual(sesion.enlaces.map((e) => e.id), ['J-02']);
+  assert.deepEqual(creados, ['J-02'], 'un solo espacio, el de J-02');
+  assert.equal(new URL(sesion.enlaces[0].url).searchParams.get('cvdd'), 'J-02');
+  assert.deepEqual(await sesion.descartar(), { descartados: 1, errores: [] });
+  assert.equal(demo.url.startsWith('http'), true);
+});
+
+test('--journey: una misión que existe pero no se ofrece falla con su motivo y no crea nada', async () => {
+  const { raiz, env } = await montar({ mutar: (dir) => escribir(dir, 'cvdd/journeys/vendedor/J-02.yaml', journeyYaml({ id: 'J-02', modos: ['mision'] })) });
+  // J-01 se ofrece; J-02 existe como misión pero su corrida en modo test falló.
+  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD });
+  registrarCorrida({ dir: env.CVDD_CORRIDAS, journey: 'J-02', huella: bundle.journeys.find((j) => j.id === 'J-02').huella, build: BUILD, resultado: 'failed' });
+  const llamadas = [];
+  const cargar = async () => { llamadas.push('cargar'); };
+  await assert.rejects(abrirSesion({ raiz, env, ids: ['J-02'], cargar }), (e) => {
+    assert.equal(e.message, 'J-02: en modo test no pasó sobre el build build-1: no se ofrece la misión.');
+    return true;
+  });
+  assert.deepEqual(llamadas, []);
 });
 
 test('abrirSesion: crea un espacio efímero con los datos del journey y lo descarta al final', async () => {
@@ -193,6 +320,21 @@ test('CLI preparar: imprime la lista y sale con 0; sin misiones para ofrecer sal
     const r = spawnSync(process.execPath, [CLI, ...args], { env: { ...process.env, ...env }, encoding: 'utf8' });
     assert.equal(r.status, 2, args.join(' '));
     assert.match(r.stderr, /Uso:/);
+  }
+});
+
+test('CLI: un CVDD_BUILD o un --build inválido sale con 1 y una línea clara, sin traza, en preparar y en sesion', () => {
+  const raiz = copiarEjemplo();
+  const base = { ...process.env, CVDD_ENTORNO: 'http://127.0.0.1:9', CVDD_URL_PRODUCCION: '', CVDD_CORRIDAS: join(carpetaTemporal(), 'c') };
+  const largo = 'letras, números y . _ + -, hasta 64 caracteres';
+  for (const cmd of ['preparar', 'sesion']) {
+    const env = spawnSync(process.execPath, [CLI, cmd, raiz], { env: { ...base, CVDD_BUILD: 'a b/../c' }, encoding: 'utf8', input: '\n' });
+    assert.equal(env.status, 1, cmd);
+    assert.equal(env.stderr, `CVDD_BUILD «a b/../c» no es un id de build válido (${largo})\n`, cmd);
+    assert.equal(env.stdout, '', cmd);
+    const opcion = spawnSync(process.execPath, [CLI, cmd, raiz, '--build', 'a b'], { env: { ...base, CVDD_BUILD: '' }, encoding: 'utf8', input: '\n' });
+    assert.equal(opcion.status, 1, cmd);
+    assert.equal(opcion.stderr, `--build «a b» no es un id de build válido (${largo})\n`, cmd);
   }
 });
 

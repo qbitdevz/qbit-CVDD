@@ -134,3 +134,49 @@ test('idBuild: dentro de git es el commit abreviado, y termina en +sucio si hay 
   writeFileSync(join(dir, 'b.txt'), 'dos');
   assert.equal(idBuild({ raiz: dir, env: {} }), `${commit}+sucio`);
 });
+
+// Un repositorio git de prueba con un commit; devuelve { dir, git, commit }.
+function repositorio() {
+  const dir = carpetaTemporal();
+  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
+  assert.equal(git('init', '-q').status, 0);
+  writeFileSync(join(dir, 'a.txt'), 'uno');
+  git('add', '.');
+  assert.equal(git('commit', '-q', '-m', 'uno').status, 0);
+  return { dir, git, commit: git('rev-parse', '--short=12', 'HEAD').stdout.trim() };
+}
+
+test('idBuild: las corridas que deja el runner (test-results/cvdd por defecto) no ensucian el build', () => {
+  const { dir, commit } = repositorio();
+  registrarCorrida({ dir: dirCorridas(dir, {}), journey: 'J-01', huella: 'a', build: commit, resultado: 'passed' });
+  assert.equal(existsSync(join(dir, 'test-results', 'cvdd', 'J-01.json')), true);
+  assert.equal(idBuild({ raiz: dir, env: {} }), commit, 'sin +sucio por las corridas');
+  // Solo esa carpeta se ignora: otro archivo de test-results, o cualquier otro sin confirmar, sí ensucia.
+  writeFileSync(join(dir, 'test-results', 'otro.txt'), 'x');
+  assert.equal(idBuild({ raiz: dir, env: {} }), `${commit}+sucio`);
+});
+
+test('idBuild: CVDD_CORRIDAS o la carpeta de --corridas dentro del repositorio tampoco ensucian el build', () => {
+  const { dir, commit } = repositorio();
+  const propia = join(dir, 'salida', 'mis-corridas');
+  registrarCorrida({ dir: propia, journey: 'J-01', huella: 'a', build: commit, resultado: 'passed' });
+  assert.equal(idBuild({ raiz: dir, env: { CVDD_CORRIDAS: propia } }), commit);
+  assert.equal(idBuild({ raiz: dir, env: {}, corridas: propia }), commit);
+  assert.equal(idBuild({ raiz: dir, env: {} }), `${commit}+sucio`, 'sin decir dónde están, son cambios sin confirmar');
+});
+
+test('idBuild: un cambio en un archivo versionado sigue ensuciando el build aunque haya corridas', () => {
+  const { dir, commit } = repositorio();
+  registrarCorrida({ dir: dirCorridas(dir, {}), journey: 'J-01', huella: 'a', build: commit, resultado: 'passed' });
+  writeFileSync(join(dir, 'a.txt'), 'cambiado');
+  assert.equal(idBuild({ raiz: dir, env: {} }), `${commit}+sucio`);
+});
+
+test('idBuild: con el proyecto en una subcarpeta del repositorio, los cambios de afuera también cuentan y las corridas del proyecto no', () => {
+  const { dir, commit } = repositorio();
+  const raiz = join(dir, 'proyecto');
+  registrarCorrida({ dir: dirCorridas(raiz, {}), journey: 'J-01', huella: 'a', build: commit, resultado: 'passed' });
+  assert.equal(idBuild({ raiz, env: {} }), commit);
+  writeFileSync(join(dir, 'b.txt'), 'afuera');
+  assert.equal(idBuild({ raiz, env: {} }), `${commit}+sucio`);
+});

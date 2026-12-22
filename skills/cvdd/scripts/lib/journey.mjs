@@ -86,6 +86,21 @@ function leerFuente(data, p) {
   return ok ? { tipo, ruta: (tipo === 'bcdd' ? f.contrato : f.reglas).trim() } : null;
 }
 
+// `entornos_validacion` de cvdd.yaml (docs/cvdd.md §7.3): para qué entornos se puede compilar `validacion`. Compara sin
+// mayúsculas ni espacios; una lista vacía, algo que no sea una lista de nombres o un nombre de producción no valen.
+// → { lista } (normalizada; null si no está declarada) o { problema }.
+export const NOMBRES_PRODUCCION = ['prod', 'production', 'produccion', 'producción', 'prd', 'live'];
+export function leerEntornosValidacion(valor) {
+  if (valor === undefined || valor === null) return { lista: null };
+  if (!Array.isArray(valor) || valor.length === 0 || !valor.every(esTexto)) {
+    return { problema: '«entornos_validacion» tiene que ser una lista de nombres de entorno (por ejemplo [staging, uat]).' };
+  }
+  const lista = [...new Set(valor.map((v) => v.trim().toLowerCase()))];
+  const prod = lista.find((n) => NOMBRES_PRODUCCION.includes(n));
+  if (prod) return { problema: `«entornos_validacion» no puede incluir producción («${prod}»): validacion nunca se compila para producción.` };
+  return { lista };
+}
+
 export function cargarConfig(raiz) {
   const abs = join(raiz, RUTA_CONFIG);
   const problemas = [];
@@ -130,6 +145,8 @@ export function cargarConfig(raiz) {
       p('config', 'el campo «codigo» de cvdd.yaml tiene que ser una carpeta (o lista de carpetas) relativa al proyecto');
     } else codigo = lista.map((c) => c.trim());
   }
+  const { problema: deEntornos } = leerEntornosValidacion(data.entornos_validacion);
+  if (deEntornos) p('config', deEntornos);
   const config = {
     ...data,
     fuente,

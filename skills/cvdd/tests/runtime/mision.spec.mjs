@@ -202,3 +202,64 @@ test('un journey solo de ayuda no se puede iniciar como misión, y un id que no 
   await expect(panel(page)).toHaveCount(0);
   await sesion.descartar();
 });
+
+// Una misión lanzada desde la página (sin `?cvdd=`), para tener en la mano el objeto que devuelve iniciarMision.
+async function lanzarEnPagina(page, sesion, opcionesJs) {
+  const url = new URL(sesion.url);
+  url.searchParams.delete('cvdd');
+  await page.goto(url.href);
+  await page.evaluate((js) => {
+    window.__fr = [];
+    window.__err = null;
+    // eslint-disable-next-line no-new-func
+    const extra = new Function('window', `return (${js});`)(window);
+    window.__m = window.cvdd.iniciarMision('J-01', { alFriccion: (i) => window.__fr.push(i), alError: (e) => { window.__err = e.message; }, ...extra });
+    window.__fin = window.__m.terminada.then((r) => ({ valor: r }));
+  }, opcionesJs);
+}
+// Lo que dice `terminada` en un tiempo razonable, o 'pendiente' si nunca se cumple.
+const finDe = (page, ms = 2500) => Promise.race([page.evaluate(() => window.__fin), new Promise((ok) => setTimeout(() => ok('pendiente'), ms))]);
+
+test('cancelar() con el panel de decisión abierto cumple `terminada` con null, quita el panel y no deja el reloj corriendo', async ({ page }) => {
+  const { sesion } = await nuevaMision({
+    mutar: (dir) => reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', 'tiempo_maximo_s: 90', 'tiempo_maximo_s: 2'),
+  });
+  await lanzarEnPagina(page, sesion, '{}');
+  await hacerLosPasos(page);
+  await expect(panel(page)).toContainText('¿Es lo que esperabas?');
+  await page.evaluate(() => window.__m.cancelar());
+  expect(await finDe(page)).toEqual({ valor: null });
+  await expect(panel(page)).toHaveCount(0);
+  await page.waitForTimeout(2300); // más que el límite de 2 s: el reloj ya no avisa nada
+  expect(await page.evaluate(() => window.__fr)).toEqual([]);
+  expect(await page.evaluate(() => window.cvdd.ultimoResultado)).toBeNull();
+  await sesion.descartar();
+});
+
+test('si algo falla al cerrar la misión se quita el panel, se avisa con alError y `terminada` se cumple con null', async ({ page }) => {
+  const { sesion } = await nuevaMision();
+  await lanzarEnPagina(page, sesion, '{ alTerminar: () => { throw new Error("se rompió al guardar"); } }');
+  await hacerLosPasos(page);
+  await page.locator('[data-cvdd-ui="aprobar"]').click();
+  expect(await finDe(page)).toEqual({ valor: null });
+  await expect(panel(page)).toHaveCount(0);
+  expect(await page.evaluate(() => window.__err)).toBe('se rompió al guardar');
+  await sesion.descartar();
+});
+
+test('el límite de tiempo mide los pasos guiados: lo que la persona tarda en decidir no cuenta', async ({ page }) => {
+  const { sesion } = await nuevaMision({
+    mutar: (dir) => reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', 'tiempo_maximo_s: 90', 'tiempo_maximo_s: 2'),
+  });
+  await lanzarEnPagina(page, sesion, '{}');
+  await hacerLosPasos(page);
+  await expect(panel(page)).toContainText('¿Es lo que esperabas?');
+  await page.waitForTimeout(2600); // decide con calma: más que el límite
+  await page.locator('[data-cvdd-ui="aprobar"]').click();
+  const r = (await finDe(page)).valor;
+  expect(r.resultado).toBe('aprobada');
+  expect(r.friccion).toEqual([]);
+  expect(r.duracion_s).toBeLessThanOrEqual(2);
+  expect(await page.evaluate(() => window.__fr)).toEqual([]);
+  await sesion.descartar();
+});

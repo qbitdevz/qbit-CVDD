@@ -2,7 +2,7 @@
 // dinámica detrás de la constante y rechazo de `validacion` en producción.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cvdd, MODOS_CVDD, leerModo } from '../../scripts/vite/index.mjs';
 import { compilar, escribir, jsEmitido, limpiar, proyectoMinimo, reemplazar } from './helpers.mjs';
@@ -69,15 +69,162 @@ test('CVDD_MODO=validacion del entorno se lee igual que la opción', async () =>
   assert.equal(existsSync(join(dir, 'salida')), false);
 });
 
-test('el proyecto puede declarar qué es producción: esProduccion manda sobre mode', async () => {
+// Una carpeta de salida con SENTINEL que tiene que seguir intacta, y nada más: ni un archivo emitido ni la carpeta vaciada.
+const intacta = (dir) => {
+  const salida = join(dir, 'salida');
+  assert.equal(existsSync(join(salida, 'SENTINEL')), true, 'el SENTINEL sigue ahí');
+  assert.deepEqual(readdirSync(salida), ['SENTINEL'], 'no se emitió nada');
+};
+
+test('esProduccion puede sumar un rechazo: un mode permitido que el proyecto declara producción no compila', async () => {
   const dir = proyectoMinimo();
   await assert.rejects(
-    compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD, esProduccion: ({ mode }) => mode === 'staging' })], mode: 'staging' }),
+    compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD, esProduccion: ({ mode }) => mode === 'staging' })], mode: 'staging', centinela: true }),
     /CVDD_MODO=validacion no se puede compilar para producción \(mode «staging»\)/,
   );
-  // y con esa declaración, «production» ya no lo es
-  const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD, esProduccion: ({ mode }) => mode === 'staging' })], mode: 'production' });
+  intacta(dir);
+});
+
+test('esProduccion no puede levantar el rechazo de un nombre que no es de la lista: «production» no es de validación aunque el proyecto diga que no es producción', async () => {
+  const dir = proyectoMinimo();
+  await assert.rejects(
+    compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD, esProduccion: () => false })], mode: 'production', centinela: true }),
+    /CVDD_MODO=validacion no se puede compilar para producción \(mode «production»\)/,
+  );
+  intacta(dir);
+});
+
+test('D4: si esProduccion no devuelve true o false, el build de validacion falla y no genera nada', async () => {
+  for (const valor of [undefined, null, 'si', 0, 1, {}]) {
+    const dir = proyectoMinimo();
+    await assert.rejects(
+      compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD, esProduccion: () => valor })], mode: 'staging', centinela: true }),
+      (e) => {
+        assert.equal(e.message, `CVDD_MODO=validacion: «esProduccion» tiene que devolver true o false y devolvió «${String(valor)}»; sin saberlo no se compila. No se generó nada.`);
+        return true;
+      },
+      String(valor),
+    );
+    intacta(dir);
+  }
+});
+
+test('esProduccion que devuelve algo raro no corta ayuda ni off (solo validacion se restringe)', async () => {
+  for (const modo of ['ayuda', 'off']) {
+    const dir = proyectoMinimo();
+    const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo, env: BUILD, esProduccion: () => undefined })], mode: 'production' });
+    assert.equal(existsSync(join(salida, 'index.html')), true, modo);
+  }
+});
+
+test('D3: validacion solo compila para un entorno de la lista (staging, development, test, qa, preview), sin importar mayúsculas ni espacios', async () => {
+  for (const mode of ['staging', 'development', 'test', 'qa', 'preview', 'Staging', 'QA']) {
+    const dir = proyectoMinimo();
+    const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode });
+    assert.equal(existsSync(join(salida, 'cvdd', 'misiones.json')), true, mode);
+  }
+});
+
+test('D3: prod, produccion, Production, prd, live, production-eu y cualquier nombre que no está en la lista se rechazan antes de emitir nada', async () => {
+  for (const mode of ['prod', 'produccion', 'producción', 'Production', 'PRD', 'live', 'production-eu', 'pre-prod']) {
+    const dir = proyectoMinimo();
+    await assert.rejects(
+      compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode, centinela: true }),
+      (e) => {
+        assert.match(e.message, new RegExp(`CVDD_MODO=validacion no se puede compilar para producción \\(mode «${mode}»\\): las misiones son para staging\\.`));
+        assert.match(e.message, /--mode staging/);
+        assert.match(e.message, /No se generó nada\./);
+        return true;
+      },
+      mode,
+    );
+    intacta(dir);
+  }
+  for (const mode of ['beta', 'uat', 'staging2']) {
+    const dir = proyectoMinimo();
+    await assert.rejects(
+      compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode, centinela: true }),
+      (e) => {
+        assert.equal(e.message, `CVDD_MODO=validacion: mode «${mode}» no es un entorno donde se permita validacion (se permite: staging, development, test, qa, preview). Si es un entorno de pruebas, agregalo en «entornos_validacion» de cvdd.yaml. No se generó nada.`);
+        return true;
+      },
+      mode,
+    );
+    intacta(dir);
+  }
+});
+
+test('un mode vacío o de espacios (config llamada a mano) se rechaza igual: sin saber para qué es el build no se compila', () => {
+  for (const mode of ['', '  ', undefined]) {
+    const p = cvdd({ raiz: proyectoMinimo(), modo: 'validacion', env: BUILD });
+    assert.throws(() => p.config({}, { command: 'build', mode }), /falta decir para qué entorno es el build \(vite build --mode staging\)/, String(mode));
+  }
+});
+
+test('validacion sin id de build (sin CVDD_BUILD y fuera de git) corta antes de emitir; un CVDD_BUILD inválido también; ayuda compila', async () => {
+  const dir = proyectoMinimo();
+  await assert.rejects(
+    compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: {} })], mode: 'staging', centinela: true }),
+    (e) => {
+      assert.equal(e.message, 'CVDD_MODO=validacion: no se sabe cuál es el build (definí CVDD_BUILD, por ejemplo con el commit, o compilá dentro de un repositorio git con un commit): las misiones se ofrecen solo sobre un build identificado. No se generó nada.');
+      return true;
+    },
+  );
+  intacta(dir);
+  await assert.rejects(
+    compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: { CVDD_BUILD: 'a b' } })], mode: 'staging', centinela: true }),
+    /CVDD_BUILD «a b» no es un id de build válido/,
+  );
+  intacta(dir);
+  const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'ayuda', env: {} })], mode: 'staging' });
   assert.equal(existsSync(join(salida, 'index.html')), true);
+});
+
+test('ayuda y off compilan en cualquier mode, también con nombres de producción', async () => {
+  for (const modo of ['ayuda', 'off']) {
+    for (const mode of ['prod', 'Production', 'live']) {
+      const dir = proyectoMinimo();
+      const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo, env: BUILD })], mode });
+      assert.equal(existsSync(join(salida, 'index.html')), true, `${modo} ${mode}`);
+    }
+  }
+});
+
+test('entornos_validacion de cvdd.yaml reemplaza la lista: un entorno propio compila y staging deja de valer', async () => {
+  const dir = proyectoMinimo();
+  reemplazar(dir, 'cvdd/cvdd.yaml', 'roles:', 'entornos_validacion: [UAT,  pre-prod ]\nroles:');
+  for (const mode of ['uat', ' UAT', 'pre-prod']) {
+    const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode: mode.trim() });
+    assert.equal(existsSync(join(salida, 'cvdd', 'misiones.json')), true, mode);
+  }
+  await assert.rejects(
+    compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode: 'staging', centinela: true }),
+    /mode «staging» no es un entorno donde se permita validacion \(se permite: uat, pre-prod\)/,
+  );
+});
+
+test('entornos_validacion no puede incluir producción ni ser otra cosa que una lista de nombres: el build falla', async () => {
+  for (const [valor, motivo] of [
+    ['[staging, production]', /no puede incluir producción \(«production»\)/],
+    ['[live]', /no puede incluir producción \(«live»\)/],
+    ['staging', /tiene que ser una lista de nombres de entorno/],
+    ['[]', /tiene que ser una lista de nombres de entorno/],
+    ['[1, 2]', /tiene que ser una lista de nombres de entorno/],
+  ]) {
+    const dir = proyectoMinimo();
+    reemplazar(dir, 'cvdd/cvdd.yaml', 'roles:', `entornos_validacion: ${valor}\nroles:`);
+    await assert.rejects(
+      compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode: 'staging', centinela: true }),
+      (e) => {
+        assert.match(e.message, /cvdd\.yaml: «entornos_validacion»/);
+        assert.match(e.message, motivo);
+        assert.match(e.message, /No se generó nada\./);
+        return true;
+      },
+      valor,
+    );
+    intacta(dir);
+  }
 });
 
 test('la URL del entorno de misión no puede ser la de producción (misma guarda que la siembra)', async () => {

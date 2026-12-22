@@ -3,7 +3,8 @@
 //   · build de validacion: la misión (con `&cvdd-modo=ayuda`, el tour);
 //   · build de ayuda: el tour.
 // El resultado de una misión lanzada por la dirección se publica en `window.cvdd.ultimoResultado` y en el evento
-// `cvdd:resultado` de `window`; si la persona cierra la guía, en el evento `cvdd:abandono`.
+// `cvdd:resultado` de `window`; si la persona cierra la guía, en el evento `cvdd:abandono`; si algo falla al cerrar la
+// misión, en `cvdd:error` ({ mensaje }).
 export function arrancar({ modo, build, journeys, iniciarTour, iniciarMision }) {
   const buscar = (id) => {
     const j = journeys.find((x) => x.id === id);
@@ -43,6 +44,7 @@ export function arrancar({ modo, build, journeys, iniciarTour, iniciarMision }) 
       alTerminar: (r) => { api.ultimoResultado = r; avisar('cvdd:resultado')(r); },
       alAbandonar: avisar('cvdd:abandono'),
       alFriccion: avisar('cvdd:friccion'),
+      alError: (e) => avisar('cvdd:error')({ mensaje: e?.message ?? String(e) }),
     });
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', lanzar, { once: true });

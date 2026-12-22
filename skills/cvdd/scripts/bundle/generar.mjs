@@ -3,17 +3,17 @@
 // genera el bundle de journeys como JSON, con las mismas reglas que el plugin.
 //   generar.mjs [carpeta] [--modo ayuda|validacion] [--para NOMBRE] [--salida archivo.json]
 // El modo sale de --modo o de CVDD_MODO (por defecto off: no genera nada). Con `validacion` hay que decir para qué
-// es el build (--para staging); «produccion» y «production» se rechazan y, sin --para, también: falla cerrado.
+// es el build (--para staging) y tiene que ser un entorno de la lista permitida (modo.mjs: staging, development, test,
+// qa, preview, o `entornos_validacion` de cvdd.yaml); producción, un nombre desconocido o sin --para se rechazan.
 // Sale con 0, 1 si el build se rechaza o los journeys no son válidos, 2 por uso incorrecto. Sin dependencias.
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { construirBundle } from './bundle.mjs';
 import { idBuild } from './build-id.mjs';
-import { leerModo, verificarBuild } from './modo.mjs';
+import { exigirBuild, leerModo, verificarBuild } from './modo.mjs';
 
 const USO = 'Uso:\n  generar.mjs [carpeta] [--modo ayuda|validacion] [--para NOMBRE] [--salida archivo.json]\n';
-const ES_PRODUCCION = /^(prod|production|produccion|producción)$/i;
 
 function leerArgumentos(args) {
   const o = {};
@@ -45,13 +45,15 @@ export function principal(argv, env = process.env) {
   if (!existsSync(raiz) || !statSync(raiz).isDirectory()) return uso(`No existe la carpeta ${a.carpeta}.`);
   if (modo === 'off') return 0;
 
+  let build = null;
   try {
-    verificarBuild({ modo, produccion: a.para === undefined ? undefined : ES_PRODUCCION.test(a.para.trim()), raiz, env });
+    verificarBuild({ modo, para: a.para, etiqueta: '--para', raiz, env });
+    if (modo === 'validacion') build = exigirBuild(idBuild({ raiz, env }));
   } catch (e) {
     process.stderr.write(`${e.message}\n`);
     return 1;
   }
-  const r = construirBundle(raiz, { modo, build: modo === 'validacion' ? idBuild({ raiz, env }) : null });
+  const r = construirBundle(raiz, { modo, build });
   if (!r.ok) {
     process.stderr.write(`CVDD: los journeys no son válidos, no se generó nada:\n${r.problemas.map((p) => `  · ${p}`).join('\n')}\n`);
     return 1;

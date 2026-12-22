@@ -28,9 +28,10 @@ const rutaSiembra = process.env.CVDD_SIEMBRA ? resolve(process.env.CVDD_SIEMBRA)
 // mission whose journey passed on the same build, so a failed or skipped run replaces an earlier passing one.
 const build = idBuild({ raiz });
 const dirDeCorridas = dirCorridas(raiz);
-const corridas = new Map(); // test title → journey
+const corridas = new Map(); // journey id → journey (el título de un test es solo para leer, no identifica nada)
 test.afterEach(async ({}, testInfo) => {
-  const journey = corridas.get(testInfo.title);
+  const id = testInfo.annotations.find((a) => a.type === 'journey')?.description;
+  const journey = id === undefined ? undefined : corridas.get(id);
   if (!journey) return;
   registrarCorrida({
     dir: dirDeCorridas, journey: journey.id, huella: huellaJourney(journey), build,
@@ -38,8 +39,8 @@ test.afterEach(async ({}, testInfo) => {
   });
 });
 
-function falla(titulo, lineas) {
-  test(titulo, () => {
+function falla(titulo, lineas, annotation = []) {
+  test(titulo, { annotation }, () => {
     throw new Error(lineas.join('\n'));
   });
 }
@@ -58,19 +59,18 @@ for (const entrada of entradas) {
   if (!journey.modos.includes('test')) continue;
   const plan = traducirJourney(journey);
   registrados++;
-  corridas.set(plan.titulo, journey);
+  corridas.set(plan.id, journey);
+  const anotaciones = [
+    { type: 'journey', description: plan.id },
+    { type: 'contrato', description: `v${plan.version} · ${plan.cita}` },
+  ];
   const problemas = problemasPlan(plan);
   if (problemas.length) {
-    falla(plan.titulo, problemas);
+    falla(plan.titulo, problemas, anotaciones);
     continue;
   }
 
-  test(plan.titulo, {
-    annotation: [
-      { type: 'journey', description: plan.id },
-      { type: 'contrato', description: `v${plan.version} · ${plan.cita}` },
-    ],
-  }, async ({ page, baseURL }) => {
+  test(plan.titulo, { annotation: anotaciones }, async ({ page, baseURL }) => {
     await ejecutarJourney({
       journey,
       plan,

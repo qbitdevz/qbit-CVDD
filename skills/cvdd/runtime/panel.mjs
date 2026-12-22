@@ -14,6 +14,7 @@ function el(etiqueta, { texto, clase, ui, ...atributos } = {}, hijos = []) {
 
 export function crearPanel(contenedor = document.body) {
   let panel = null;
+  let pendiente = null; // resolver de la elección que está esperando la persona, si hay una
   const abrir = (titulo, hijos) => {
     panel?.remove();
     panel = el('section', { clase: 'cvdd-panel', role: 'dialog', 'aria-label': titulo, 'aria-live': 'polite', ui: 'panel' }, [el('h2', { texto: titulo }), ...hijos]);
@@ -25,11 +26,12 @@ export function crearPanel(contenedor = document.body) {
   ]);
 
   return {
-    // → Promise<{ eleccion: 'aprobada' | 'no_es_lo_que_quiero', cita: string }>
+    // → Promise<{ eleccion: 'aprobada' | 'no_es_lo_que_quiero' | null (se quitó el panel sin elegir), cita: string }>
     pedirEleccion(espera) {
       return new Promise((resolver) => {
         const cita = el('textarea', { id: 'cvdd-cita', ui: 'cita', rows: '3' });
-        const responder = (eleccion) => resolver({ eleccion, cita: cita.value });
+        const responder = (eleccion) => { pendiente = null; resolver({ eleccion, cita: cita.value }); };
+        pendiente = resolver;
         const botones = el('div', { clase: 'cvdd-botones' }, [
           Object.assign(el('button', { texto: TEXTOS.aprobar, type: 'button', ui: 'aprobar' }), { onclick: () => responder('aprobada') }),
           Object.assign(el('button', { texto: TEXTOS.noEsLoQueQuiero, type: 'button', ui: 'no-es-lo-que-quiero' }), { onclick: () => responder('no_es_lo_que_quiero') }),
@@ -58,9 +60,13 @@ export function crearPanel(contenedor = document.body) {
     mostrarGracias() {
       abrir(TEXTOS.gracias, [cerrar()]);
     },
+    // Quita el panel; si la persona todavía no había elegido, la elección se cumple con `eleccion: null` (nadie la espera
+    // para siempre: quien la pidió sabe que se canceló).
     quitar() {
       panel?.remove();
       panel = null;
+      pendiente?.({ eleccion: null, cita: '' });
+      pendiente = null;
     },
   };
 }

@@ -3,15 +3,19 @@
 //   mision.mjs preparar [carpeta] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
 //   mision.mjs sesion   [carpeta] [--journey J-NN]... [las mismas opciones]
 // `preparar` no cambia nada: corre el lint, comprueba el entorno (nunca producción, §7.2) y la regla de publicación
-// (§7.1: solo se ofrece la misión cuyo journey pasó en modo `test` sobre el mismo build) y arma el mensaje.
+// (§7.1: solo se ofrece la misión cuyo journey pasó en modo `test` sobre el mismo build, y mientras el contrato BCDD
+// no esté en `borrador`) y arma el mensaje.
 // `sesion` además crea un espacio efímero por misión con el adaptador de siembra del proyecto (con la guarda de
-// producción), imprime los enlaces para el cliente y, al apretar Enter o Ctrl+C, descarta los espacios.
+// producción), imprime los enlaces para el cliente y los descarta cuando termina la sesión: al apretar Enter, o con
+// SIGINT (Ctrl+C), SIGTERM o SIGHUP en cualquier momento, también mientras se siembra (ahí sale con 1). Si la entrada
+// no es una terminal (CI, `< /dev/null`), cerrarla no termina la sesión: se espera una señal.
 // Sale con 0 si todo bien, 1 si no hay nada que ofrecer o algo falló, 2 por uso incorrecto. Sin dependencias.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { construirBundle } from './bundle/bundle.mjs';
-import { idBuild } from './bundle/build-id.mjs';
+import { idBuild, validarIdBuild } from './bundle/build-id.mjs';
+import { cargarFuente } from './lib/fuente.mjs';
 import { cargarConfig, cargarJourneys, RE_ID_JOURNEY } from './lib/journey.mjs';
 import { lintProyecto } from './lib/lint.mjs';
 import { dirCorridas, verificarPublicacion } from './playwright/publicacion.mjs';
@@ -31,6 +35,7 @@ export async function prepararMisiones({ raiz, env = process.env, entorno, build
   avisos.push(...lint.avisos);
   if (errores.length) return resultado();
 
+  if (build !== undefined) validarIdBuild(build, '--build');
   const { config } = cargarConfig(raiz);
   const destino = (entorno ?? env.CVDD_ENTORNO?.trim()) || config.entorno_mision;
   if (!destino) {
@@ -65,15 +70,33 @@ export async function prepararMisiones({ raiz, env = process.env, entorno, build
       errores.push(`no se pudo leer cvdd/misiones.json en ${resolve(dist)}: ¿es un build de validacion?`);
       return resultado({ entorno: destino });
     }
+    // Con --dist manda el build del dist: un --build distinto no se calla.
+    if (build !== undefined && build !== idDelBuild) {
+      errores.push(`--build «${build}» no coincide con el build de --dist («${idDelBuild ?? 'desconocido'}»): usá solo --dist, o compilá y probá el build que querés ofrecer.`);
+      return resultado({ entorno: destino });
+    }
   } else {
-    idDelBuild = build ?? idBuild({ raiz, env });
+    idDelBuild = build ?? idBuild({ raiz, env, corridas });
   }
+
+  // El contrato BCDD en `borrador` no tiene nada acordado con el cliente: no se ofrece ninguna misión (el modo
+  // propia, `reglas.md`, no tiene estado de contrato).
+  const cargada = cargarFuente(raiz, config);
+  const borrador = cargada.fuente?.borrador === true;
+  const rutaContrato = cargada.fuente?.ruta;
 
   const juzgables = candidatas.filter((j) => !huellas || huellas.has(j.id)).map((j) => ({ id: j.id, huella: huellas ? huellas.get(j.id) : j.huella }));
   const veredictos = new Map(verificarPublicacion({ dir: corridas ? resolve(corridas) : dirCorridas(raiz, env), build: idDelBuild, journeys: juzgables }).map((v) => [v.id, v]));
   const misiones = candidatas.map((j) => {
+    const base = { id: j.id, titulo: j.titulo, rol: j.rol, ruta: j.ruta, huella: huellas ? huellas.get(j.id) : j.huella };
+    const no = (motivo) => ({ ...base, ok: false, motivo });
+    if (borrador) return no(`${j.id}: el contrato BCDD (${rutaContrato}) está en borrador: no se ofrece la misión al cliente hasta que se apruebe.`);
+    // Con --dist, el espacio y el enlace salen del journey de hoy, pero lo probado es el del build: tienen que ser el mismo.
+    if (huellas?.has(j.id) && huellas.get(j.id) !== j.huella) {
+      return no(`${j.id}: el journey cambió después de compilar el build (--dist): los datos de prueba y el enlace saldrían de la versión actual y no de la que se probó. Compilá otra vez con CVDD_MODO=validacion y corré los journeys sobre ese build.`);
+    }
     const v = veredictos.get(j.id) ?? { ok: false, motivo: `${j.id}: no está en el build de misión (cvdd/misiones.json): compilalo otra vez con CVDD_MODO=validacion.` };
-    return { id: j.id, titulo: j.titulo, rol: j.rol, ruta: j.ruta, huella: huellas ? huellas.get(j.id) : j.huella, ...v };
+    return { ...base, ...v };
   });
   return { ok: misiones.some((m) => m.ok), raiz, entorno: destino, build: idDelBuild ?? null, errores, avisos, misiones };
 }
@@ -109,7 +132,17 @@ export function formatearPreparacion(p, enlaces) {
 // del cliente: el acceso del espacio, la ruta del journey y `cvdd=J-NN`. → { preparacion, enlaces, descartar }.
 // `descartar()` borra los espacios y se puede llamar más de una vez; si algo falla a medio camino, los que ya se
 // crearon se descartan antes de lanzar el error.
-export async function abrirSesion({ raiz, env = process.env, ids, cargar = cargarAdaptador, ...opciones } = {}) {
+// `signal` (AbortSignal): si se aborta mientras se siembra, se descartan los espacios ya creados y el que estaba en
+// curso en cuanto vuelva, y se lanza SesionInterrumpida (con `descartados`); no se entrega ningún enlace.
+export class SesionInterrumpida extends Error {
+  constructor(descartados = 0) {
+    super('la sesión se interrumpió antes de entregar los enlaces');
+    this.name = 'SesionInterrumpida';
+    this.descartados = descartados;
+  }
+}
+
+export async function abrirSesion({ raiz, env = process.env, ids, cargar = cargarAdaptador, signal, ...opciones } = {}) {
   const preparacion = await prepararMisiones({ raiz, env, ...opciones });
   const ofrecidas = preparacion.misiones.filter((m) => m.ok);
   if (!ofrecidas.length) {
@@ -126,6 +159,7 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
   const ruta = env.CVDD_SIEMBRA ? resolve(env.CVDD_SIEMBRA) : typeof config.siembra === 'string' && config.siembra.trim() ? resolve(raiz, config.siembra) : null;
   if (!ruta) throw new Error('falta el adaptador de siembra («siembra» en cvdd.yaml o CVDD_SIEMBRA): cada misión usa su espacio efímero (docs/cvdd.md §7.2).');
 
+  if (signal?.aborted) throw new SesionInterrumpida();
   const adaptador = await cargar({ ruta, entorno: preparacion.entorno, produccion: config.produccion, env });
   const journeys = new Map(cargarJourneys(raiz, config).filter((e) => e.journey).map((e) => [e.journey.id, e.journey]));
   const creados = [];
@@ -147,6 +181,7 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
 
   try {
     for (const m of elegidas) {
+      if (signal?.aborted) throw new SesionInterrumpida();
       const journey = journeys.get(m.id);
       const espacio = await adaptador.crear(journey);
       creados.push(espacio.id);
@@ -156,15 +191,19 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
       url.searchParams.set('cvdd', m.id);
       enlaces.push({ id: m.id, titulo: m.titulo, url: url.href, espacio: espacio.id });
     }
+    // Una señal que llegó con el último espacio en curso: también se descarta.
+    if (signal?.aborted) throw new SesionInterrumpida();
   } catch (e) {
-    const { errores } = await descartar();
+    const { descartados, errores } = await descartar();
     for (const x of errores) console.warn(`CVDD: ${x}`);
+    if (e instanceof SesionInterrumpida) e.descartados = descartados;
     throw e;
   }
   return { preparacion, enlaces, descartar };
 }
 
 // ── CLI ──────────────────────────────────────────────────────────────────────────────────────────────────
+const SENALES = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const USO = `Uso:
   mision.mjs preparar [carpeta] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
   mision.mjs sesion [carpeta] [--journey J-NN]... [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
@@ -207,25 +246,53 @@ async function principal(argv) {
   if (!existsSync(raiz) || !statSync(raiz).isDirectory()) return uso(`No existe la carpeta ${a.carpeta}.`);
 
   if (cmd === 'preparar') {
-    const p = await prepararMisiones({ raiz, ...a.opciones });
-    process.stdout.write(formatearPreparacion(p));
-    return p.ok ? 0 : 1;
+    try {
+      const p = await prepararMisiones({ raiz, ...a.opciones });
+      process.stdout.write(formatearPreparacion(p));
+      return p.ok ? 0 : 1;
+    } catch (e) {
+      process.stderr.write(`${e.message}\n`);
+      return 1;
+    }
+  }
+
+  // Las señales se atienden desde antes de crear el primer espacio, y siguen atendidas hasta salir: una segunda señal
+  // mientras se descarta no corta el descarte.
+  const control = new AbortController();
+  let recibida = null;
+  for (const senal of SENALES) {
+    process.on(senal, () => {
+      if (recibida) {
+        process.stderr.write('Ya se están descartando los espacios de prueba: esperá a que termine.\n');
+        return;
+      }
+      recibida = senal;
+      control.abort();
+    });
   }
 
   let sesion;
   try {
-    sesion = await abrirSesion({ raiz, ids: a.ids, ...a.opciones });
+    sesion = await abrirSesion({ raiz, ids: a.ids, signal: control.signal, ...a.opciones });
   } catch (e) {
-    process.stderr.write(`${e.message}\n`);
+    if (e instanceof SesionInterrumpida) {
+      const n = e.descartados;
+      process.stderr.write(`Interrumpido (${recibida}) antes de entregar los enlaces: se ${n === 1 ? 'descartó' : 'descartaron'} ${n} ${n === 1 ? 'espacio' : 'espacios'} de prueba.\n`);
+    } else process.stderr.write(`${e.message}\n`);
     return 1;
   }
   process.stdout.write(formatearPreparacion(sesion.preparacion, new Map(sesion.enlaces.map((e) => [e.id, e.url]))));
   process.stdout.write('\nApretá Enter para descartar los espacios de prueba (o Ctrl+C).\n');
+  const esTerminal = process.stdin.isTTY === true;
+  if (!esTerminal) process.stdout.write('La entrada no es una terminal: cerrarla no termina la sesión; terminala con SIGINT, SIGTERM o SIGHUP.\n');
   await new Promise((listo) => {
-    process.stdin.once('data', listo);
-    process.stdin.once('end', listo);
-    process.once('SIGINT', listo);
-    process.once('SIGTERM', listo);
+    // Con la entrada cerrada nada más mantiene vivo el proceso: sin esto saldría con los espacios sin descartar.
+    const vivo = setInterval(() => {}, 1 << 30);
+    const fin = () => { clearInterval(vivo); listo(); };
+    if (control.signal.aborted) return fin();
+    control.signal.addEventListener('abort', fin, { once: true });
+    process.stdin.once('data', fin);
+    if (esTerminal) process.stdin.once('end', fin); // Ctrl+D en una terminal
     process.stdin.resume();
   });
   const { descartados, errores } = await sesion.descartar();

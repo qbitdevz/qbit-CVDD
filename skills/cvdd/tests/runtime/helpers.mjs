@@ -21,12 +21,15 @@ export function limpiar() {
 // los builds de las pruebas resuelven `vite` y `driver.js` desde el repositorio.
 // Con `ejecutable: true` la copia también se puede compilar y correr: los `import` relativos a `skills/cvdd/` de sus
 // .mjs pasan a rutas absolutas del repositorio y `node_modules` apunta al del repositorio.
-export function copiarEjemplo({ ejecutable = false } = {}) {
+// El contrato del ejemplo está en `borrador` (docs/cvdd.md Anexo A) y mientras lo esté no se ofrece ninguna misión
+// (§7.1): las copias para pruebas de misión lo pasan a `aprobado`; `aprobado: false` deja el contrato como está.
+export function copiarEjemplo({ ejecutable = false, aprobado = true } = {}) {
   const dir = carpetaTemporal();
   cpSync(EJEMPLO, dir, {
     recursive: true,
     filter: (origen) => !/[\\/](dist|node_modules|test-results|playwright-report)([\\/]|$)/.test(origen),
   });
+  if (aprobado) reemplazar(dir, 'bcdd/contrato.md', 'estado: borrador', 'estado: aprobado');
   if (ejecutable) {
     symlinkSync(join(RAIZ_REPO, 'node_modules'), join(dir, 'node_modules'), 'dir');
     for (const rel of listarMjs(dir)) {
@@ -102,9 +105,12 @@ export function proyectoMinimo({ contacto = PUNTO_DE_CONTACTO } = {}) {
 }
 
 // Compila `web/` de un proyecto con Vite (API de Node), sin archivo de configuración. Devuelve la carpeta de salida.
-export async function compilar(dir, { plugins = [], mode = 'production', env = {} } = {}) {
+// Con `centinela`, la carpeta de salida ya existe con un archivo SENTINEL: Vite la vacía al empezar (emptyOutDir), así
+// que si sigue ahí después de un rechazo, el plugin cortó antes de que Vite tocara nada.
+export async function compilar(dir, { plugins = [], mode = 'production', env = {}, centinela = false } = {}) {
   const { build } = await import('vite');
   const outDir = join(dir, 'salida');
+  if (centinela) escribir(dir, 'salida/SENTINEL', 'no tocar');
   const viejo = {};
   for (const [k, v] of Object.entries(env)) { viejo[k] = process.env[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   try {

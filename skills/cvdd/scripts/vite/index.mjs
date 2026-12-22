@@ -3,12 +3,12 @@
 //         if (__CVDD_MODO__ !== 'off') import('virtual:cvdd');
 //     con `off` esa rama es código muerto y no queda nada de CVDD en el bundle;
 //   · entrega los journeys del proyecto como el módulo virtual `virtual:cvdd` (validados: uno inválido corta el build);
-//   · se niega a compilar `validacion` para producción, antes de generar nada.
+//   · se niega a compilar `validacion` salvo para un entorno de la lista permitida (modo.mjs), antes de generar nada.
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { construirBundle } from '../bundle/bundle.mjs';
 import { idBuild } from '../bundle/build-id.mjs';
-import { leerModo, MODOS_CVDD, verificarBuild } from '../bundle/modo.mjs';
+import { exigirBuild, leerModo, MODOS_CVDD, verificarBuild } from '../bundle/modo.mjs';
 
 export { leerModo, MODOS_CVDD };
 export const CONSTANTE = '__CVDD_MODO__';
@@ -18,7 +18,10 @@ const RESUELTO = `\0${VIRTUAL}`;
 // Los módulos del runtime, con el mismo prefijo: el proyecto no necesita saber dónde está instalada la skill.
 const RUNTIME_VIRTUAL = { [`${VIRTUAL}/tour`]: 'tour.mjs', [`${VIRTUAL}/mision`]: 'mision.mjs', [`${VIRTUAL}/arranque`]: 'arranque.mjs' };
 
-// Producción = `mode` de Vite «production» (el de `vite build` si no se pasa --mode), salvo que el proyecto declare otra cosa.
+// El `mode` de Vite es el nombre del entorno del build: `validacion` solo compila para los de la lista de modo.mjs
+// (staging, development, test, qa, preview o `entornos_validacion` de cvdd.yaml), así que «production» (el `mode` de
+// `vite build` sin --mode) y todo lo demás se rechaza. `esProduccion({ mode, command })` puede sumar rechazos (un
+// `mode` permitido que en este proyecto es producción), nunca levantarlos, y tiene que devolver true o false.
 const esProduccionPorDefecto = ({ mode }) => mode === 'production';
 
 // JSON que también es JavaScript válido en cualquier motor: U+2028 y U+2029 se escapan.
@@ -51,9 +54,12 @@ export function cvdd({ raiz = process.cwd(), modo, build, entorno, esProduccion 
     // Todo lo que puede cortar el build se decide aquí: antes de que Vite genere un solo archivo.
     config(_usuario, { command, mode }) {
       efectivo = leerModo(env, modo);
-      verificarBuild({ modo: efectivo, produccion: Boolean(esProduccion({ mode, command })), mode, raiz, entorno, env });
+      verificarBuild({
+        modo: efectivo, para: mode, raiz, entorno, env,
+        ...(efectivo === 'validacion' ? { produccion: esProduccion({ mode, command }) } : {}),
+      });
       if (efectivo !== 'off') {
-        const r = construirBundle(raiz, { modo: efectivo, build: efectivo === 'validacion' ? (build ?? idBuild({ raiz, env })) : null });
+        const r = construirBundle(raiz, { modo: efectivo, build: efectivo === 'validacion' ? exigirBuild(build ?? idBuild({ raiz, env })) : null });
         if (!r.ok) throw new Error(`CVDD: los journeys no son válidos, no se generó nada:\n${r.problemas.map((p) => `  · ${p}`).join('\n')}`);
         bundle = r.bundle;
         if (bundle.journeys.length === 0) {

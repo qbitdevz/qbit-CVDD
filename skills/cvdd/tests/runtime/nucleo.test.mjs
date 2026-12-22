@@ -138,6 +138,35 @@ test('crearControlLimites: justo en el límite de tiempo no hay fricción; un in
   assert.deepEqual(c.revisar(), [{ tipo: 'tiempo', limite: 90, real: 91 }]);
 });
 
+test('crearControlLimites: detener() para el reloj al terminar el último paso; decidir y escribir la cita no cuentan', () => {
+  let t = 0;
+  const c = crearControlLimites({ tiempo_maximo_s: 90 }, () => t);
+  t = 80_000;
+  c.detener();
+  t = 500_000; // la persona se toma su tiempo para decidir
+  assert.deepEqual(c.revisar(), []);
+  assert.deepEqual(c.cerrar(), { duracion_s: 80, errores: 0, friccion: [] });
+  t = 900_000;
+  c.detener(); // una segunda vez no mueve la marca
+  assert.equal(c.cerrar().duracion_s, 80);
+});
+
+test('crearControlLimites: si los pasos ya se pasaron del límite al detener, la fricción dice cuánto duraron los pasos', () => {
+  let t = 0;
+  const c = crearControlLimites({ tiempo_maximo_s: 90 }, () => t);
+  t = 100_000;
+  c.detener();
+  t = 900_000;
+  assert.deepEqual(c.cerrar(), { duracion_s: 100, errores: 0, friccion: [{ tipo: 'tiempo', limite: 90, real: 100 }] });
+});
+
+test('crearControlLimites: sin detener() sigue contando hasta cerrar (compatibilidad)', () => {
+  let t = 0;
+  const c = crearControlLimites({ tiempo_maximo_s: 10 }, () => t);
+  t = 12_000;
+  assert.equal(c.cerrar().duracion_s, 12);
+});
+
 test('crearControlLimites: sin límites no hay fricción', () => {
   let t = 0;
   const c = crearControlLimites(undefined, () => t);

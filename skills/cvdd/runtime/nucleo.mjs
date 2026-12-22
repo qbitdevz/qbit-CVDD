@@ -74,8 +74,12 @@ export function decidirResultado({ comprobaciones, eleccion }) {
 
 // ── Límites (§5.1, §10) ──────────────────────────────────────────────────────────────────────────────────
 // `limites` marca fricción, no corta la misión: pasarse del tiempo o de los errores tolerados queda en el resultado.
-export function crearControlLimites(limites, ahora = Date.now) {
-  const inicio = ahora();
+// El tiempo es el de los pasos guiados: `detener()` (al terminar el último paso) congela el reloj, así que lo que la
+// persona tarda después en decidir y escribir su cita no cuenta contra `tiempo_maximo_s` ni en `duracion_s`.
+export function crearControlLimites(limites, reloj = Date.now) {
+  const inicio = reloj();
+  let detenido = null;
+  const ahora = () => detenido ?? reloj();
   const maxS = typeof limites?.tiempo_maximo_s === 'number' ? limites.tiempo_maximo_s : null;
   const maxErrores = typeof limites?.errores_tolerados === 'number' ? limites.errores_tolerados : null;
   let errores = 0;
@@ -91,6 +95,10 @@ export function crearControlLimites(limites, ahora = Date.now) {
   };
   return {
     revisar,
+    detener() {
+      detenido ??= reloj();
+      return revisar();
+    },
     registrarError() {
       errores++;
       return revisar();
