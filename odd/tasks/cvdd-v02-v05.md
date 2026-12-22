@@ -41,11 +41,11 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 | T3 | S3 | gentle-ai-worker, branch feat/cvdd-v0.3 | done | b61d2c7..4b80aa6 |
 | T3b | S10 | gentle-ai-worker, branch feat/cvdd-v0.3 | done | b497f03, 19487ec, 86dd2cb |
 | T3c | S11 | gentle-ai-worker, branch feat/cvdd-v0.3 | done | 021e08f, 5e68472 |
-| T4 | S4 | gentle-ai-worker, branch feat/cvdd-v0.4 | review | see L34 |
+| T4 | S4 | gentle-ai-worker, branch feat/cvdd-v0.4 | done | eef4266..8c6908a |
 | T1b | S6 | gentle-ai-worker, branch feat/cvdd-equivalencias-estrictas (parallel with T2) | done | see L6 |
-| T4b | S12 | gentle-ai-worker, branch feat/cvdd-v0.4 | review | see L37 |
-| T4c | S13 | gentle-ai-worker, branch feat/cvdd-v0.4 | review | see L40 |
-| T4d | S14 | gentle-ai-worker, branch feat/cvdd-v0.4 | review | see L43 |
+| T4b | S12 | gentle-ai-worker, branch feat/cvdd-v0.4 | done | 15e0fb2, b6b4bac, 9364630 |
+| T4c | S13 | gentle-ai-worker, branch feat/cvdd-v0.4 | done | 05eab43, 799efb9, 0f1d65c |
+| T4d | S14 | gentle-ai-worker, branch feat/cvdd-v0.4 | done | 7d3baae, 653865d |
 | T5 | S5 | worker after T4; LLM provider/credentials decision first | pending | — |
 
 ## Log
@@ -93,3 +93,4 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 - **L41** (T4c native reviews): 05eab43 approved (review-e978b85bc6dce541) with advisories: the build no longer warns when a team `novedades` text fails §9 (only lint does); a `novedades` key that matches no entry (date key in bcdd mode, `02`, typo) is silently ignored; the card contract with `{ texto }` was unproved in that commit alone — `ayuda.mjs` changed in the next commit and the browser specs render the card. 799efb9 not due (medium, under budget). → fold into the next fix with the re-verification findings.
 - **L42** (re-verification mxz4t4jk-w-y28i of 0f1d65c): S12 met; S13 privacy met (no token of 23 bcdd and 13 reglas.md crafted Cambios lines in ayuda/production, validacion/staging or generar output; positive control `ultimas {f24175: 9}`); escaping, novedades field lint, URL tour with `usuario()` before/after, guard without `terminado`, menu redraw met. Unmet: D1 (blocker) → S14/T4d with A1-A3 and the L41 advisories.
 - **L43** (T4d evidence): RED D1 3/3 browser specs (card opened over the guide), A1/A2/A3/L41 node tests, GREEN; one A2 build-level test added after implementation. Parent rerun: `npm test` 725/725, `lint:ejemplo` 0/5, `lint:solo` 0, `test:e2e` green, `test:runtime` 67/67, off+senales 41/41 three runs, ayuda-produccion 6/6, no orphans; parent's own build with stray Cambios text and a bad version heading carrying names and an email: the warnings name only file and line (73, 75) and no name appears in the build output. Accepted: the `02` key message keeps the shared wording; a lone CR is no longer a line break. No further independent verification: the only remaining S13 blocker (D1) is a one-line guard covered by browser specs; the rest adds warnings.
+- **L44** (T4d native review review-0600f1f018ed8259): approved with two advisories, both checked by the parent and not reproduced: `cvdd lint` with a malformed journey reports its 9 errors without throwing; propia dated lines carrying U+2028/U+2029/U+0085 parse (orders 20261212, 20261213, no warnings). v0.4 ready to merge.
