@@ -255,8 +255,18 @@ Sin REQ no hay nada que pasar a *Entregado*, así que la evidencia de una misió
 
 Un proyecto que empezó solo puede sumar BCDD sin perder nada:
 
-1. Se corre **BCDD Adoptar**, que va a leer `cvdd/reglas.md` como fuente y conservar los ID: la sección 3
-   del contrato nace con las mismas RN, con el mismo texto y los mismos estados. **[BCDD 0.5]**
+1. Se corre **BCDD Adoptar**, que va a leer `cvdd/reglas.md` como fuente: la sección 3 del contrato nace
+   con las mismas RN, con el mismo ID, texto y ejemplo, así que el sello no cambia. **[BCDD 0.5]** Los
+   estados se pasan así, porque en modo propio una regla la acordó el equipo y no el cliente:
+
+   | En `cvdd/reglas.md` | En el contrato BCDD |
+   |---|---|
+   | *Acordada*, con una misión aprobada por el cliente en `cvdd/aceptaciones/` | *Acordada*, citando esa evidencia |
+   | *Acordada*, sin misión aprobada | *Vigente* o *A confirmar*, según declare una persona |
+   | *A confirmar* | *A confirmar* |
+   | *Descartada* | *Descartada*, y pasa a Fuera de alcance |
+
+   BCDD nunca genera ni edita `cvdd/reglas.md`.
 2. Se cambia `cvdd.yaml` a `fuente: { tipo: bcdd, contrato: bcdd/contrato.md }`.
 3. Se agrega `contrato.req` a cada journey (en modo `bcdd` es obligatorio) con el REQ del contrato.
 4. `cvdd lint`: si el texto de las reglas no cambió, ningún sello vence. Si BCDD cambió solo la
