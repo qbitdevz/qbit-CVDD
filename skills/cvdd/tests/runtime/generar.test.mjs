@@ -187,3 +187,9 @@ test('generar: uso incorrecto sale con 2', () => {
     assert.match(r.stderr, /Uso:/);
   }
 });
+
+test('v0.3: generar --modo validacion lleva en el bundle el entorno de --para (normalizado), para la evidencia', () => {
+  const raiz = copiarEjemplo();
+  assert.equal(JSON.parse(correr(['--modo', 'validacion', '--para', ' Staging ', raiz]).stdout).entorno, 'staging');
+  assert.equal('entorno' in JSON.parse(correr(['--modo', 'ayuda', '--para', 'staging', raiz]).stdout), false);
+});

@@ -105,6 +105,10 @@ const PALABRAS_PRODUCCION = new Set(NOMBRES_PRODUCCION.map(normalizarNombreEntor
 // no ASCII que no se descompone, como `ø` o `名`) corta la palabra, así `prodø` sigue pareciendo producción.
 export const pareceProduccion = (nombre) => (normalizarNombreEntorno(nombre).match(/[a-z]+|[0-9]+/g) ?? []).some((palabra) => PALABRAS_PRODUCCION.has(palabra));
 
+// Cómo se compara el nombre de un entorno en todo CVDD (el build, la lista `entornos_validacion`, la evidencia y lo que ofrece una
+// sesión): recortado, NFC y en minúsculas. Algo que no es un texto es ''.
+export const normalizarEntorno = (nombre) => (typeof nombre === 'string' ? nombre.trim().normalize('NFC').toLowerCase() : '');
+
 // `entornos_validacion` de cvdd.yaml (docs/cvdd.md §7.3): para qué entornos se puede compilar `validacion`. Compara sin
 // mayúsculas ni espacios (y NFC/NFD da igual); una lista vacía, algo que no sea una lista de nombres o un nombre que
 // parece producción (`pareceProduccion`) no valen.
@@ -114,7 +118,7 @@ export function leerEntornosValidacion(valor) {
   if (!Array.isArray(valor) || valor.length === 0 || !valor.every(esTexto)) {
     return { problema: '«entornos_validacion» tiene que ser una lista de nombres de entorno (por ejemplo [staging, uat]).' };
   }
-  const lista = [...new Set(valor.map((v) => v.trim().normalize('NFC').toLowerCase()))];
+  const lista = [...new Set(valor.map(normalizarEntorno))];
   const prod = lista.find(pareceProduccion);
   if (prod) return { problema: `«entornos_validacion» no puede incluir producción («${prod}»): validacion nunca se compila para producción.` };
   return { lista };

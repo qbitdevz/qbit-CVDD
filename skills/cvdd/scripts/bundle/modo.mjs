@@ -1,6 +1,6 @@
 // `CVDD_MODO` y sus reglas de build (docs/cvdd.md §7.3), compartidas por el plugin de Vite y por la receta genérica
 // (generar.mjs) para webpack, Next o esbuild: una sola definición de qué se permite y dónde.
-import { cargarConfig, leerEntornosValidacion, pareceProduccion } from '../lib/journey.mjs';
+import { cargarConfig, leerEntornosValidacion, normalizarEntorno, pareceProduccion } from '../lib/journey.mjs';
 import { verificarNoProduccion } from '../playwright/siembra.mjs';
 
 export const MODOS_CVDD = ['off', 'ayuda', 'validacion'];
@@ -8,7 +8,7 @@ export const MODOS_CVDD = ['off', 'ayuda', 'validacion'];
 export const ENTORNOS_VALIDACION = ['staging', 'development', 'test', 'qa', 'preview'];
 // Qué nombres parecen producción lo decide `pareceProduccion` (lib/journey.mjs), la misma regla que valida
 // `entornos_validacion`: acá solo cambia el mensaje (lo que no está en la lista se rechaza igual).
-export { pareceProduccion };
+export { normalizarEntorno, pareceProduccion };
 
 // `opcion` (la de la herramienta) manda sobre la variable de entorno. Sin ninguna: off.
 export function leerModo(env, opcion) {
@@ -25,6 +25,16 @@ export function entornosValidacion(raiz) {
   const { lista, problema } = leerEntornosValidacion(config?.entornos_validacion);
   if (problema) throw new Error(`CVDD_MODO=validacion: cvdd/cvdd.yaml: ${problema} No se generó nada.`);
   return lista ?? ENTORNOS_VALIDACION;
+}
+
+// Qué es un nombre de entorno para `validacion`: lo usan el build (`verificarBuild`) y el registro de un resultado
+// (`registrarResultado`, que también exige que el entorno del resultado sea uno donde se permite validacion): una sola regla.
+// → { nombre (recortado), normal (NFC y en minúsculas), permitido, permitidos (la lista que rige en este proyecto) }.
+export function clasificarEntorno(raiz, para) {
+  const permitidos = entornosValidacion(raiz);
+  const nombre = typeof para === 'string' ? para.trim() : '';
+  const normal = normalizarEntorno(nombre);
+  return { nombre, normal, permitido: nombre !== '' && permitidos.includes(normal), permitidos };
 }
 
 // Un build de `validacion` lleva su id (la regla de publicación, §7.1, compara por él): sin id no se compila.
@@ -54,16 +64,14 @@ export function verificarBuild(opciones) {
   if (Object.hasOwn(opciones, 'produccion') && typeof opciones.produccion !== 'boolean') {
     throw new Error(`CVDD_MODO=validacion: «esProduccion» tiene que devolver true o false y devolvió «${String(opciones.produccion)}»; sin saberlo no se compila. No se generó nada.`);
   }
-  const permitidos = entornosValidacion(raiz);
+  const { nombre, permitido, permitidos } = clasificarEntorno(raiz, para);
   const lista = permitidos.join(', ');
-  const nombre = typeof para === 'string' ? para.trim() : '';
   if (nombre === '') {
     throw new Error(
       `CVDD_MODO=validacion: falta decir para qué entorno es el build (${etiqueta === '--para' ? '--para staging' : 'vite build --mode staging'}); sin saberlo no se compila. `
       + `Se permite: ${lista}. No se generó nada.`,
     );
   }
-  const permitido = permitidos.includes(nombre.normalize('NFC').toLowerCase());
   if (opciones.produccion === true || (!permitido && pareceProduccion(nombre))) {
     throw new Error(
       `CVDD_MODO=validacion no se puede compilar para producción (${etiqueta} «${nombre}»): las misiones son para staging. `

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export const RAIZ_REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 export const EJEMPLO = join(RAIZ_REPO, 'ejemplos', 'distribuidora-norte');
+export const EJEMPLO_SOLO = join(RAIZ_REPO, 'ejemplos', 'solo-reglas');
 
 const temporales = [];
 export function carpetaTemporal(prefijo = 'cvdd-rt-') {
@@ -13,7 +14,14 @@ export function carpetaTemporal(prefijo = 'cvdd-rt-') {
   temporales.push(dir);
   return dir;
 }
+// Procesos hijos de las pruebas (sesiones de `mision.mjs`): `limpiar` los mata aunque la prueba falle a medias.
+const procesos = [];
+export function registrarProceso(hijo) {
+  procesos.push(hijo);
+  return hijo;
+}
 export function limpiar() {
+  for (const h of procesos.splice(0)) if (h.exitCode === null && h.signalCode === null) h.kill('SIGKILL');
   for (const d of temporales.splice(0)) rmSync(d, { recursive: true, force: true });
 }
 
@@ -23,11 +31,11 @@ export function limpiar() {
 // .mjs pasan a rutas absolutas del repositorio y `node_modules` apunta al del repositorio.
 // El contrato del ejemplo está en `borrador` (docs/cvdd.md Anexo A) y mientras lo esté no se ofrece ninguna misión
 // (§7.1): las copias para pruebas de misión lo pasan a `aprobado`; `aprobado: false` deja el contrato como está.
-export function copiarEjemplo({ ejecutable = false, aprobado = true } = {}) {
+export function copiarEjemplo({ ejecutable = false, aprobado = true, omitir = [] } = {}) {
   const dir = carpetaTemporal();
   cpSync(EJEMPLO, dir, {
     recursive: true,
-    filter: (origen) => !/[\\/](dist|node_modules|test-results|playwright-report)([\\/]|$)/.test(origen),
+    filter: (origen) => !/[\\/](dist|node_modules|test-results|playwright-report)([\\/]|$)/.test(origen) && !omitir.some((o) => origen === join(EJEMPLO, o)),
   });
   if (aprobado) reemplazar(dir, 'bcdd/contrato.md', 'estado: borrador', 'estado: aprobado');
   if (ejecutable) {
@@ -126,4 +134,64 @@ export function jsEmitido(outDir) {
   const base = join(outDir, 'assets');
   if (!existsSync(base)) return '';
   return readdirSync(base).filter((f) => f.endsWith('.js')).sort().map((f) => readFileSync(join(base, f), 'utf8')).join('\n');
+}
+
+// ── v0.3: resultados de misión ───────────────────────────────────────────────────────────────────────────
+export const PERSONA = { nombre: 'Marta Gómez', rol: 'encargado', organizacion: 'Distribuidora Norte' };
+export const FECHA = '2026-04-02T15:20:00-03:00';
+
+const VISTO_BIEN = [
+  { ancla: 'estado-pedido', tipo: 'contiene', texto: 'Esperando aprobación', ok: true, visto: 'Esperando aprobación' },
+  { ancla: 'lista-deposito', tipo: 'no_contiene', texto: 'Almacén Sur', ok: true, visto: 'Sin pedidos para preparar.' },
+];
+const VISTO_ROTO = [
+  { ancla: 'estado-pedido', tipo: 'contiene', texto: 'Esperando aprobación', ok: false, visto: 'Enviado al depósito' },
+  { ancla: 'lista-deposito', tipo: 'no_contiene', texto: 'Almacén Sur', ok: false, visto: 'Almacén Sur · Harina 000 x 25 kg' },
+];
+
+// El resultado de J-01 de la demo tal como lo arma el navegador (docs/cvdd.md §8): lo que recibe `registrarResultado`.
+// `mutar(r)` cambia el objeto antes de devolverlo.
+// `inicio` (cuándo empezó la misión) sale de `fecha` menos 5 s si no se da: dos resultados con distinta fecha son dos misiones
+// distintas (un resultado se registra una sola vez, §8.4); para registrar «el mismo» dos veces se repite la `fecha` o el `inicio`.
+export async function resultadoJ01(raiz, { resultado = 'aprobada', build = 'build-1', entorno = 'staging', cita, fecha = FECHA, inicio, persona = PERSONA, espacio = null, friccion = [], mutar } = {}) {
+  const { construirBundle } = await import('../../scripts/bundle/bundle.mjs');
+  const j = construirBundle(raiz, { modo: 'validacion', build, entorno: 'staging' }).bundle.journeys.find((x) => x.id === 'J-01');
+  const r = {
+    cvdd: 1, modo: 'mision', journey: 'J-01', resultado,
+    cita: cita ?? (resultado === 'no_es_lo_que_quiero' ? 'Está bien que frene, pero si el pedido supera el límite por menos de $5.000 quiero que pase igual.' : null),
+    contrato: j.contrato, build, entorno, huella: j.huella, persona, fecha,
+    comprobacion: (resultado === 'no_cumple' ? VISTO_ROTO : VISTO_BIEN).map((c) => ({ ...c })),
+    pasos: [
+      { ancla: 'btn-nuevo-pedido', evento: 'click', ms: 800 },
+      { ancla: 'sel-comprador', evento: 'cambio', ms: 1200 },
+      { ancla: 'sel-producto', evento: 'cambio', ms: 1500 },
+      { ancla: 'btn-enviar-pedido', evento: 'click', ms: 900 },
+    ],
+    duracion_s: 5, errores: 0, friccion, inicio: inicio ?? (Number.isFinite(Date.parse(fecha)) ? new Date(Date.parse(fecha) - 5000).toISOString() : '2026-04-02T18:19:55.000Z'), fin: Number.isFinite(Date.parse(fecha)) ? new Date(Date.parse(fecha)).toISOString() : '2026-04-02T18:20:00.000Z', espacio,
+  };
+  mutar?.(r);
+  return r;
+}
+
+// Deja la corrida «passed» de todos los journeys de la misión sobre `build` (lo que la regla de publicación de §7.1 pide
+// para haber ofrecido la misión). → la carpeta de las corridas. `fecha`: cuándo pasó (un resultado no puede ser anterior).
+export async function publicar(raiz, build = 'build-1', { fecha = '2026-04-01T09:00:00.000Z' } = {}) {
+  const { construirBundle } = await import('../../scripts/bundle/bundle.mjs');
+  const { registrarCorrida } = await import('../../scripts/playwright/publicacion.mjs');
+  const dir = join(carpetaTemporal(), 'corridas');
+  for (const j of construirBundle(raiz, { modo: 'validacion', build, entorno: 'staging' }).bundle.journeys) registrarCorrida({ dir, journey: j.id, huella: j.huella, build, resultado: 'passed', fecha });
+  return dir;
+}
+
+// Todos los archivos (rutas relativas) bajo `rel` de un proyecto, ordenados; [] si no existe.
+export function listar(dir, rel) {
+  const abs = join(dir, rel);
+  return existsSync(abs) ? readdirSync(abs).sort() : [];
+}
+
+// El entorno para correr OTRO Playwright (el de un proyecto) desde una prueba que corre bajo Playwright: sin las variables con las
+// que este corre sus propios tests, pero conservando `PLAYWRIGHT_BROWSERS_PATH` (dónde están los navegadores instalados: sin ella
+// el otro Playwright no los encuentra en un entorno con la carpeta cambiada).
+export function entornoSinPlaywright(env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => k === 'PLAYWRIGHT_BROWSERS_PATH' || !/^(PW|PLAYWRIGHT|TEST_|NODE_OPTIONS|FORCE_COLOR|CI$)/.test(k)));
 }

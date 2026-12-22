@@ -478,3 +478,29 @@ test('T2e: pareceProduccion y entornos_validacion rechazan variantes con caracte
     assert.ok(leerEntornosValidacion([valor]).lista, JSON.stringify(valor));
   }
 });
+
+// ── S10 (L24): el entorno del build llega a la evidencia ─────────────────────────────────────────────────
+test('el `mode` de Vite, normalizado, es el entorno del build: va al módulo virtual, a lo que se compila y a cvdd/misiones.json (ayuda y off no lo llevan)', async () => {
+  for (const [mode, esperado] of [['staging', 'staging'], ['QA', 'qa'], ['Preview', 'preview'], ['test', 'test']]) {
+    const dir = proyectoMinimo();
+    const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode });
+    // Lo que se puede observar sin depender de cómo minifica Vite: el entorno normalizado llega al código compilado como texto (y el
+    // `mode` tal cual lo escribió quien compila, no), y a cvdd/misiones.json.
+    const js = jsEmitido(salida);
+    assert.match(js, new RegExp(`[\`"']${esperado}[\`"']`), `${mode}: el entorno «${esperado}» está en el bundle`);
+    if (mode !== esperado) assert.doesNotMatch(js, new RegExp(`[\`"']${mode}[\`"']`), `${mode}: el nombre sin normalizar no llega al bundle`);
+    assert.equal(JSON.parse(readFileSync(join(salida, 'cvdd', 'misiones.json'), 'utf8')).entorno, esperado, mode);
+  }
+  // Con espacios y mayúsculas, como lo deja la configuración: el módulo virtual exporta el nombre normalizado.
+  const dir = proyectoMinimo();
+  const p = cvdd({ raiz: dir, modo: 'validacion', env: BUILD });
+  p.config({}, { command: 'build', mode: '  QA ' });
+  assert.match(p.load('\0virtual:cvdd'), /^export const entorno = "qa";$/m);
+  assert.match(p.load('\0virtual:cvdd'), /arrancar\(\{[^}]*\bentorno\b/);
+  for (const modo of ['ayuda', 'off']) {
+    const d = proyectoMinimo();
+    const q = cvdd({ raiz: d, modo, env: BUILD });
+    q.config({}, { command: 'build', mode: 'staging' });
+    assert.doesNotMatch(q.load('\0virtual:cvdd'), /export const entorno/, modo);
+  }
+});

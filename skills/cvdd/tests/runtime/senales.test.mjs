@@ -25,7 +25,7 @@ function proyecto() {
   const raiz = copiarEjemplo();
   escribir(raiz, 'cvdd/journeys/vendedor/J-02.yaml', journeyYaml({ id: 'J-02', modos: ['mision'] }));
   const corridas = join(carpetaTemporal(), 'corridas');
-  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD });
+  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD, entorno: 'staging' });
   for (const j of bundle.journeys) registrarCorrida({ dir: corridas, journey: j.id, huella: j.huella, build: BUILD, resultado: 'passed' });
   const log = join(carpetaTemporal(), 'siembra.log');
   writeFileSync(log, '');
@@ -36,8 +36,9 @@ function proyecto() {
 // Lo que se dice al recibir la primera señal mientras se siembra.
 const avisoParada = (senal) => `Recibí ${senal}: la siembra se detiene en cuanto termine la creación en curso y se descartan los espacios ya creados. Si esa creación no termina, mandá otra señal (Ctrl+C) para dejar de esperar.\n`;
 
+// Las sesiones de prueba llevan un tiempo máximo corto (0.1 h) salvo que la prueba pida otro: si una falla a medias, se cierra sola.
 function lanzar(p, { stdin = 'pipe', extra = {}, args = [] } = {}) {
-  const hijo = spawn(process.execPath, [CLI, 'sesion', p.raiz, ...args], { env: { ...p.env, ...extra }, stdio: [stdin, 'pipe', 'pipe'] });
+  const hijo = spawn(process.execPath, [CLI, 'sesion', p.raiz, ...(args.includes('--max-horas') || extra.CVDD_SESION_MAX_H !== undefined ? [] : ['--max-horas', '0.1']), ...args], { env: { ...p.env, ...extra }, stdio: [stdin, 'pipe', 'pipe'] });
   hijos.push(hijo);
   const r = { hijo, salida: '', error: '' };
   hijo.stdout.on('data', (d) => { r.salida += d; });

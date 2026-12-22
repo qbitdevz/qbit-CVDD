@@ -25,7 +25,7 @@ async function montar({ corrida = 'passed', buildCorrida = BUILD, mutar } = {}) 
   const demo = await levantarDemo({ modo: 'validacion', build: BUILD, mutar });
   demos.push(demo);
   const corridas = join(carpetaTemporal(), 'corridas');
-  const { bundle } = construirBundle(demo.dir, { modo: 'validacion', build: BUILD });
+  const { bundle } = construirBundle(demo.dir, { modo: 'validacion', build: BUILD, entorno: 'staging' });
   if (corrida) for (const j of bundle.journeys) registrarCorrida({ dir: corridas, journey: j.id, huella: j.huella, build: buildCorrida, resultado: corrida });
   const env = { CVDD_BUILD: BUILD, CVDD_CORRIDAS: corridas, CVDD_ENTORNO: demo.url };
   return { demo, corridas, env, raiz: demo.dir };
@@ -110,6 +110,20 @@ test('preparar --dist: lo que se ofrece es lo que el build de misión trae (buil
   const sinDist = await prepararMisiones({ raiz, env, dist: join(carpetaTemporal(), 'no-hay') });
   assert.equal(sinDist.ok, false);
   assert.match(formatearPreparacion(sinDist), /✖ no se pudo leer cvdd\/misiones\.json en .*: ¿es un build de validacion\?/);
+});
+
+test('S10: preparar --dist dice para qué entorno se compiló el build (`entornoBuild`); sin --dist no lo sabe (null)', async () => {
+  const { raiz, env, demo } = await montar();
+  const m = JSON.parse(readFileSync(join(demo.salida, 'cvdd', 'misiones.json'), 'utf8'));
+  assert.equal(m.entorno, 'staging', 'el build de misión deja constancia del entorno para el que se compiló');
+  assert.equal((await prepararMisiones({ raiz, env, dist: demo.salida })).entornoBuild, 'staging');
+  assert.equal((await prepararMisiones({ raiz, env })).entornoBuild, null);
+  // Un dist de antes (sin `entorno` en misiones.json) no lo dice: solo vale la lista de entornos permitidos.
+  const { entorno, ...sinEntorno } = m;
+  writeFileSync(join(demo.salida, 'cvdd', 'misiones.json'), JSON.stringify(sinEntorno));
+  const viejo = await prepararMisiones({ raiz, env, dist: demo.salida });
+  assert.equal(viejo.ok, true);
+  assert.equal(viejo.entornoBuild, null);
 });
 
 test('preparar: sin id de build no se ofrece nada', async () => {
@@ -224,7 +238,7 @@ test('borrador: el modo propia (reglas.md) no tiene estado de contrato y sus mis
   const raiz = carpetaTemporal();
   cpSync(join(RAIZ_REPO, 'ejemplos', 'solo-reglas'), raiz, { recursive: true });
   const corridas = join(carpetaTemporal(), 'c');
-  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD });
+  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD, entorno: 'staging' });
   assert.deepEqual(bundle.journeys.map((j) => j.id), ['J-01']);
   for (const j of bundle.journeys) registrarCorrida({ dir: corridas, journey: j.id, huella: j.huella, build: BUILD, resultado: 'passed' });
   const p = await prepararMisiones({ raiz, env: { CVDD_BUILD: BUILD, CVDD_CORRIDAS: corridas }, entorno: 'http://127.0.0.1:4173' });
@@ -234,7 +248,7 @@ test('borrador: el modo propia (reglas.md) no tiene estado de contrato y sus mis
 
 test('--journey: elige una de dos misiones listas y crea un solo espacio', async () => {
   const { raiz, env, demo } = await montar({ mutar: (dir) => escribir(dir, 'cvdd/journeys/vendedor/J-02.yaml', journeyYaml({ id: 'J-02', modos: ['mision'] })) });
-  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD });
+  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD, entorno: 'staging' });
   for (const j of bundle.journeys) registrarCorrida({ dir: env.CVDD_CORRIDAS, journey: j.id, huella: j.huella, build: BUILD, resultado: 'passed' });
   const creados = [];
   const cargar = async (opts) => {
@@ -256,7 +270,7 @@ test('--journey: elige una de dos misiones listas y crea un solo espacio', async
 test('--journey: una misión que existe pero no se ofrece falla con su motivo y no crea nada', async () => {
   const { raiz, env } = await montar({ mutar: (dir) => escribir(dir, 'cvdd/journeys/vendedor/J-02.yaml', journeyYaml({ id: 'J-02', modos: ['mision'] })) });
   // J-01 se ofrece; J-02 existe como misión pero su corrida en modo test falló.
-  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD });
+  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD, entorno: 'staging' });
   registrarCorrida({ dir: env.CVDD_CORRIDAS, journey: 'J-02', huella: bundle.journeys.find((j) => j.id === 'J-02').huella, build: BUILD, resultado: 'failed' });
   const llamadas = [];
   const cargar = async () => { llamadas.push('cargar'); };
@@ -314,7 +328,7 @@ test('abrirSesion: si falla una siembra se descartan los espacios que ya se hab�
   const { raiz, env, demo } = await montar({ mutar: (dir) => {
     escribir(dir, 'cvdd/journeys/vendedor/J-02.yaml', journeyYaml({ id: 'J-02', modos: ['mision'] }));
   } });
-  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD });
+  const { bundle } = construirBundle(raiz, { modo: 'validacion', build: BUILD, entorno: 'staging' });
   for (const j of bundle.journeys) registrarCorrida({ dir: env.CVDD_CORRIDAS, journey: j.id, huella: j.huella, build: BUILD, resultado: 'passed' });
   const creados = [];
   const cargar = async (opts) => {
@@ -361,7 +375,7 @@ test('CLI: un CVDD_BUILD o un --build inválido sale con 1 y una línea clara, s
 
 test('CLI sesion: abre los espacios, imprime el mensaje con los enlaces y los descarta al apretar Enter', async () => {
   const { raiz, env, demo } = await montar();
-  const hijo = spawn(process.execPath, [CLI, 'sesion', raiz], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const hijo = spawn(process.execPath, [CLI, 'sesion', raiz, '--max-horas', '0.1'], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   let salida = '';
   hijo.stdout.on('data', (d) => { salida += d; });
   let error = '';
@@ -383,7 +397,7 @@ test('CLI sesion: abre los espacios, imprime el mensaje con los enlaces y los de
 
 test('CLI sesion: Ctrl+C (SIGINT) también descarta los espacios', async () => {
   const { raiz, env, demo } = await montar();
-  const hijo = spawn(process.execPath, [CLI, 'sesion', raiz], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const hijo = spawn(process.execPath, [CLI, 'sesion', raiz, '--max-horas', '0.1'], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   let salida = '';
   hijo.stdout.on('data', (d) => { salida += d; });
   const fin = new Promise((ok) => hijo.on('close', ok));

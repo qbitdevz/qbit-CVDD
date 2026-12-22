@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { construirBundle } from '../bundle/bundle.mjs';
 import { idBuild, validarIdBuild } from '../bundle/build-id.mjs';
-import { exigirBuild, leerModo, MODOS_CVDD, verificarBuild } from '../bundle/modo.mjs';
+import { exigirBuild, leerModo, MODOS_CVDD, normalizarEntorno, verificarBuild } from '../bundle/modo.mjs';
 
 export { leerModo, MODOS_CVDD };
 export const CONSTANTE = '__CVDD_MODO__';
@@ -36,9 +36,10 @@ function moduloVirtual(modo, bundle) {
     `import { arrancar } from '${VIRTUAL}/arranque';`,
     `export const modo = ${aJs(modo)};`,
     `export const build = ${aJs(bundle.build)};`,
+    ...(mision ? [`export const entorno = ${aJs(bundle.entorno)};`] : []),
     `export const journeys = ${aJs(bundle.journeys)};`,
     `export { iniciarTour${mision ? ', iniciarMision' : ''} };`,
-    `arrancar({ modo, build, journeys, iniciarTour${mision ? ', iniciarMision' : ''} });`,
+    `arrancar({ modo, build, ${mision ? 'entorno, ' : ''}journeys, iniciarTour${mision ? ', iniciarMision' : ''} });`,
     '',
   ].join('\n');
 }
@@ -59,7 +60,12 @@ export function cvdd({ raiz = process.cwd(), modo, build, entorno, esProduccion 
         ...(efectivo === 'validacion' ? { produccion: esProduccion({ mode, command }) } : {}),
       });
       if (efectivo !== 'off') {
-        const r = construirBundle(raiz, { modo: efectivo, build: efectivo === 'validacion' ? exigirBuild(build != null ? validarIdBuild(build, 'opción build') : idBuild({ raiz, env })) : null });
+        const r = construirBundle(raiz, {
+          modo: efectivo,
+          build: efectivo === 'validacion' ? exigirBuild(build != null ? validarIdBuild(build, 'opción build') : idBuild({ raiz, env })) : null,
+          // El entorno del build (el `mode` de Vite, ya aceptado por `verificarBuild`): va en la evidencia de cada misión.
+          entorno: efectivo === 'validacion' ? normalizarEntorno(mode) : null,
+        });
         if (!r.ok) throw new Error(`CVDD: los journeys no son válidos, no se generó nada:\n${r.problemas.map((p) => `  · ${p}`).join('\n')}`);
         bundle = r.bundle;
         if (bundle.journeys.length === 0) {
@@ -91,11 +97,12 @@ export function cvdd({ raiz = process.cwd(), modo, build, entorno, esProduccion 
       return null;
     },
 
-    // El build de misión deja constancia de qué se ofrece: `cvdd/misiones.json` (lo lee `mision.mjs preparar --dist`).
+    // El build de misión deja constancia de qué se ofrece y para qué entorno se compiló: `cvdd/misiones.json` (lo lee
+    // `mision.mjs preparar --dist`, y la sesión compara con él el entorno de cada resultado).
     generateBundle() {
       if (efectivo !== 'validacion' || !bundle) return;
       const misiones = bundle.journeys.filter((j) => j.modos.includes('mision')).map(({ id, huella }) => ({ id, huella }));
-      this.emitFile({ type: 'asset', fileName: 'cvdd/misiones.json', source: `${JSON.stringify({ cvdd: 1, modo: efectivo, build: bundle.build, journeys: misiones }, null, 2)}\n` });
+      this.emitFile({ type: 'asset', fileName: 'cvdd/misiones.json', source: `${JSON.stringify({ cvdd: 1, modo: efectivo, build: bundle.build, entorno: bundle.entorno, journeys: misiones }, null, 2)}\n` });
     },
   };
 }
