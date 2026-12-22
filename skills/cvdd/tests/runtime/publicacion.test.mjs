@@ -24,6 +24,26 @@ test('registrarCorrida guarda una corrida por journey y leerCorrida la devuelve'
   assert.equal(leerCorrida(join(dir, 'a', 'b'), 'J-02'), null);
 });
 
+test('v0.4: la corrida guarda el tiempo de cada paso (ancla y milisegundos enteros) para la referencia de fricción; sin pasos, el registro es el de siempre', () => {
+  const dir = carpetaTemporal();
+  const base = { dir, journey: 'J-01', huella: J01.huella, build: 'abc123', resultado: 'passed', fecha: '2026-04-02T10:00:00.000Z' };
+  const ruta = registrarCorrida({ ...base, pasos: [{ ancla: 'btn-nuevo-pedido', ms: 120.4 }, { ancla: 'sel-comprador', ms: 80 }] });
+  assert.deepEqual(JSON.parse(readFileSync(ruta, 'utf8')), {
+    cvdd: 1, journey: 'J-01', build: 'abc123', huella: 'aaaaaaaaaaaaaaaa', resultado: 'passed', fecha: '2026-04-02T10:00:00.000Z',
+    pasos: [{ ancla: 'btn-nuevo-pedido', ms: 120 }, { ancla: 'sel-comprador', ms: 80 }],
+  });
+  assert.deepEqual(leerCorrida(dir, 'J-01').pasos, [{ ancla: 'btn-nuevo-pedido', ms: 120 }, { ancla: 'sel-comprador', ms: 80 }]);
+  // Lo que no es un tiempo de paso se descarta; si no queda nada, no hay campo.
+  registrarCorrida({ ...base, pasos: [{ ancla: 3, ms: 5 }, { ancla: 'x', ms: -1 }, { ancla: 'y', ms: Number.NaN }, null, 'z', { ancla: 'ok', ms: 7 }] });
+  assert.deepEqual(leerCorrida(dir, 'J-01').pasos, [{ ancla: 'ok', ms: 7 }]);
+  registrarCorrida({ ...base, pasos: [] });
+  assert.equal('pasos' in leerCorrida(dir, 'J-01'), false);
+  registrarCorrida({ ...base });
+  assert.equal('pasos' in leerCorrida(dir, 'J-01'), false);
+  // Con o sin pasos, la regla de publicación no cambia.
+  assert.deepEqual(verificarPublicacion({ dir, build: 'abc123', journeys: [J01] }), [{ id: 'J-01', ok: true }]);
+});
+
 test('registrarCorrida solo acepta ids de journey: el id no puede sacar el archivo de la carpeta', () => {
   const dir = carpetaTemporal();
   for (const journey of ['../x', 'J-1', 'J-01/../../x', '']) {

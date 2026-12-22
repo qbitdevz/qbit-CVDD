@@ -17,6 +17,7 @@ const leerAncla = (ancla) => document.querySelector(selectorAncla(ancla))?.textC
 //                          pasos guiados: se detiene al terminar el último, decidir y escribir la cita no cuentan.
 //   alError(error)         algo falló al cerrar la misión (comprobación, panel o `alTerminar`): se quita el panel y
 //                          `terminada` se cumple con null.
+//   alIniciar(), alPaso(marca)  la guía empezó / se cumplió un paso (con lo que tardó): los ganchos de la telemetría (§10).
 //   alEnvio({ ok, motivo? }) terminó el envío del resultado al receptor de la sesión (solo si hay receptor).
 //   build, entorno         identificador del build y entorno para el que se compiló, para la evidencia.
 //   receptor, espacio      { url, token } del receptor de la sesión y el espacio de prueba de esta misión; si no se dan, salen del
@@ -26,7 +27,7 @@ const leerAncla = (ancla) => document.querySelector(selectorAncla(ancla))?.textC
 //   esperaMs               cuánto esperar a que la pantalla muestre el resultado del último paso (3000).
 // → { terminada, cancelar }; `terminada` se cumple con el resultado, o con null si la persona abandonó o se canceló.
 export function iniciarMision(journey, opciones = {}) {
-  const { alTerminar, alAbandonar, alFriccion, alError, alEnvio, build = null, entorno, esperaMs = 3000, ahora = Date.now, contenedor = document.body, descargar = descargarResultado } = opciones;
+  const { alTerminar, alAbandonar, alFriccion, alError, alEnvio, alIniciar, alPaso, build = null, entorno, esperaMs = 3000, ahora = Date.now, contenedor = document.body, descargar = descargarResultado } = opciones;
   if (!journey?.modos?.includes('mision')) {
     throw new Error(`El journey ${journey?.id ?? '(sin id)'} no tiene modo «mision»: no se puede hacer como misión.`);
   }
@@ -95,6 +96,8 @@ export function iniciarMision(journey, opciones = {}) {
       ({ cancelar: cancelarGuia } = guiar(journey, {
         exigirValor: true,
         ahora,
+        alIniciar,
+        alPaso,
         alError: () => avisarFriccion(control.registrarError()),
         alFin: (info) => {
           alFin(info, persona, inicio).catch((e) => {

@@ -17,8 +17,11 @@ REQ) it proves. `cvdd.yaml` declares which source rules: `fuente: { tipo: bcdd, 
 
 The full specification (in Spanish) is [`docs/cvdd.md`](docs/cvdd.md).
 
-> 🚧 **Status: version 0.1.** Journey format, seal, lint and Playwright execution. The guided client
-> mission (tour mode) comes in v0.2. The skill's instructions and CLI messages are in Spanish.
+> 🚧 **Status: version 0.4.** Journey format, seal and lint (v0.1); guided tour and client mission on
+> the real system (v0.2); evidence, client feedback, «no cumple» reports and `cvdd informe` (v0.3); help
+> tours in production (`window.cvdd.ayuda`), «what's new» tours from the contract's changes, PostHog events
+> after consent and per-step friction in `cvdd informe --eventos` (v0.4). The naive-agent check comes in
+> v0.5. The skill's instructions and CLI messages are in Spanish.
 
 ## Install
 

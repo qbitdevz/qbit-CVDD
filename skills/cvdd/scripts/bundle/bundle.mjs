@@ -2,7 +2,10 @@
 // Lee y valida con la misma biblioteca del lint (`cargarConfig`, `cargarJourneys` → `validarJourney`): un journey
 // inválido corta el build. Al navegador solo viaja lo que el runner necesita; nunca los `datos` de prueba ni los sellos.
 import { createHash } from 'node:crypto';
+import { leerCambios } from '../lib/cambios.mjs';
+import { cargarFuente } from '../lib/fuente.mjs';
 import { cargarConfig, cargarJourneys, textoProblema } from '../lib/journey.mjs';
+import { avisosDeTextosDelEquipo, calcularNovedades } from '../lib/novedades.mjs';
 import { citaContrato } from '../playwright/traducir.mjs';
 
 export const MODOS_BUNDLE = ['ayuda', 'validacion'];
@@ -65,14 +68,32 @@ export function construirJourneys(raiz, { modo } = {}) {
   const entradas = cargarJourneys(raiz, config);
   for (const e of entradas) for (const p of e.problemas) problemas.push(`${e.archivo}: ${textoProblema(p)}`);
   if (problemas.length) return { ok: false, problemas };
-  const journeys = entradas
+  const crudos = entradas
     .map((e) => e.journey)
-    .filter((j) => j.modos.includes('ayuda') || (modo === 'validacion' && j.modos.includes('mision')))
-    .map((j) => entradaJourney(j, modo));
-  return { ok: true, problemas, journeys };
+    .filter((j) => j.modos.includes('ayuda') || (modo === 'validacion' && j.modos.includes('mision')));
+  return { ok: true, problemas, journeys: crudos.map((j) => entradaJourney(j, modo)), crudos, config };
 }
 
-// → { ok, problemas } y, si todo es válido, `bundle` con { cvdd, modo, build, journeys } y, en `validacion`, `entorno`: el
+// Las novedades de los tours de ayuda (docs/cvdd.md §7.3): los Cambios de la fuente de reglas solo deciden qué journeys de ayuda tienen una
+// novedad y de qué versión; ningún texto de Cambios entra al bundle (el texto de la tarjeta es el que el equipo escribió en `novedades` del
+// journey, o una plantilla con su título que arma el runtime). Lo que no se entiende se avisa y se salta; nunca corta el build.
+// → { novedades | null, avisos }.
+function novedadesDelProyecto(raiz, config, crudos) {
+  const cargada = cargarFuente(raiz, config);
+  if (cargada.problema) return { novedades: null, avisos: [`${cargada.problema.archivo}: ${cargada.problema.mensaje}: el build sigue sin tours de novedades.`] };
+  const { fuente } = cargada;
+  const avisos = [];
+  const fuentes = fuente.archivos.map((a) => {
+    const { entradas, avisos: deLectura } = leerCambios(a.texto, { modo: fuente.modo });
+    // El índice de un contrato dividido no lleva Cambios propios: no se avisa que falte.
+    avisos.push(...deLectura.filter((m) => !(a.indice && /no encontré la sección/.test(m))).map((m) => `${a.ruta}: ${m}`));
+    return { ruta: a.ruta, entradas };
+  });
+  const r = calcularNovedades({ fuentes, journeys: crudos, equivalencias: fuente.equivalencias, modo: fuente.modo });
+  return { novedades: r.novedades, avisos: [...avisos, ...r.avisos, ...avisosDeTextosDelEquipo(crudos)] };
+}
+
+// → { ok, problemas, avisos } y, si todo es válido, `bundle` con { cvdd, modo, build, journeys } y, en `validacion`, `entorno`: el
 // entorno para el que se compiló (staging…), que la misión copia al resultado para la evidencia (docs/cvdd.md §8.2). Un bundle
 // de `validacion` sin entorno (ausente, null, vacío o que no es texto) no se arma: la evidencia no diría dónde se probó.
 export function construirBundle(raiz, { modo, build = null, entorno = null } = {}) {
@@ -82,5 +103,16 @@ export function construirBundle(raiz, { modo, build = null, entorno = null } = {
   }
   const r = construirJourneys(raiz, { modo });
   if (!r.ok) return { ok: false, problemas: r.problemas };
-  return { ok: true, problemas: r.problemas, bundle: { cvdd: 1, modo, build, ...(modo === 'validacion' ? { entorno } : {}), journeys: r.journeys } };
+  const { novedades, avisos } = novedadesDelProyecto(raiz, r.config, r.crudos);
+  // La telemetría (docs/cvdd.md §10) solo entra al bundle si cvdd.yaml la pide: con «ninguno» no queda ni el código.
+  const telemetria = r.config.telemetria?.proveedor === 'posthog' ? { proveedor: 'posthog' } : null;
+  return {
+    ok: true,
+    problemas: r.problemas,
+    avisos,
+    bundle: {
+      cvdd: 1, modo, build, ...(modo === 'validacion' ? { entorno } : {}), journeys: r.journeys,
+      ...(novedades ? { novedades } : {}), ...(telemetria ? { telemetria } : {}),
+    },
+  };
 }

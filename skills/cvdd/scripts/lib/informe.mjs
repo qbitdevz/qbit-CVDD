@@ -3,10 +3,13 @@
 //   · resultados de las misiones: lo que hay en cvdd/aceptaciones/, cvdd/feedback/ y cvdd/no-cumple/ (§8), por journey y en el orden
 //     real (la hora de la `fecha`, luego el número del sufijo del archivo: nunca el orden de los nombres);
 //   · fricción: los resultados cuyo journey superó un límite (`limites.tiempo_maximo_s`, `errores_tolerados`), que se
-//     guarda en el campo `friccion` del resultado. La fricción por paso («más del triple de su referencia, o con abandono
-//     mayor al 20%», §10) necesita la telemetría de v0.4: acá no se calcula.
+//     guarda en el campo `friccion` del resultado; y, por paso, «más del triple de su referencia, o con abandono mayor al 20%» (§10),
+//     que sale de los eventos que exportó PostHog (`--eventos`) y de los tiempos de las corridas en modo test (friccion.mjs). Sin
+//     eventos el informe dice qué no puede calcular y muestra la referencia que hay.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { dirCorridas, leerCorridaQuePaso } from '../playwright/publicacion.mjs';
+import { calcularFriccion, UMBRAL_ABANDONO, UMBRAL_TIEMPO, PRIMERAS_MISIONES } from './friccion.mjs';
 import { cargarFuente, resolverRegla } from './fuente.mjs';
 import { cargarConfig, cargarJourneys } from './journey.mjs';
 import { lintProyecto, plural } from './lint.mjs';
@@ -74,10 +77,23 @@ function leerResultados(raiz, fuente) {
   return { resultados, ilegibles };
 }
 
+// Los tiempos por paso de la última corrida en modo test que pasó de cada journey (aunque después haya una que falló): Map journey → [{ ancla, ms }].
+function tiemposDeLasCorridas(dir, journeys) {
+  const mapa = new Map();
+  for (const j of journeys) {
+    const c = leerCorridaQuePaso(dir, j.id);
+    if (Array.isArray(c?.pasos)) mapa.set(j.id, c.pasos);
+  }
+  return mapa;
+}
+
 // → el informe como datos (ver formatearInforme para el texto). `proyecto` es null si no se pudo leer el proyecto.
-export function construirInforme(raiz) {
+//   eventos   { archivo, eventos, total, cvdd, invalidos }: un export de PostHog ya leído (`leerEventos`), con el nombre del archivo.
+//   corridas  carpeta de las corridas en modo test (por defecto la de siempre: test-results/cvdd o CVDD_CORRIDAS).
+export function construirInforme(raiz, { eventos = null, corridas = null } = {}) {
   const lint = lintProyecto(raiz);
-  const vacio = { cvdd: 1, proyecto: null, cobertura: null, vencidos: [], misiones: [], resultados: [], friccion: { limites: [], porPaso: 'v0.4' }, ilegibles: [], errores: lint.errores, avisos: lint.avisos };
+  const umbrales = { tiempo: UMBRAL_TIEMPO, abandono: UMBRAL_ABANDONO, primerasMisiones: PRIMERAS_MISIONES };
+  const vacio = { cvdd: 1, proyecto: null, cobertura: null, vencidos: [], misiones: [], resultados: [], friccion: { limites: [], porPaso: [], porJourney: [], umbrales, eventos: null }, ilegibles: [], errores: lint.errores, avisos: lint.avisos };
   const { config } = cargarConfig(raiz);
   if (!config) return vacio;
   const cargada = cargarFuente(raiz, config);
@@ -99,6 +115,8 @@ export function construirInforme(raiz) {
     };
   });
   const vencidos = lint.vencidos ?? [];
+  const journeys = entradas.filter((e) => e.journey && typeof e.journey.id === 'string' && Array.isArray(e.journey.pasos)).map((e) => ({ id: e.journey.id, pasos: e.journey.pasos.map((p) => ({ ancla: p?.ancla })) }));
+  const porPaso = calcularFriccion({ journeys, corridas: tiemposDeLasCorridas(corridas ?? dirCorridas(raiz), journeys), eventos: eventos?.eventos ?? null });
   return {
     cvdd: 1,
     proyecto: { fuente: fuente.modo, ruta: fuente.ruta, version: fuente.version, estado: fuente.estado, journeys: entradas.length },
@@ -106,12 +124,65 @@ export function construirInforme(raiz) {
     vencidos: vencidos.map(({ journey, motivo }) => ({ journey, motivo })),
     misiones,
     resultados,
-    friccion: { limites: resultados.filter((r) => r.friccion.length).map((r) => ({ journey: r.journey, archivo: r.archivo, fecha: r.fecha, items: r.friccion })), porPaso: 'v0.4' },
+    friccion: {
+      limites: resultados.filter((r) => r.friccion.length).map((r) => ({ journey: r.journey, archivo: r.archivo, fecha: r.fecha, items: r.friccion })),
+      porPaso: porPaso.porPaso,
+      porJourney: porPaso.porJourney,
+      umbrales: porPaso.umbrales,
+      eventos: eventos ? { archivo: eventos.archivo, total: eventos.total, cvdd: eventos.cvdd, invalidos: eventos.invalidos, ilegibles: eventos.ilegibles ?? 0 } : null,
+    },
     ilegibles,
     // El vencimiento ya está en «Vencidos»: no se repite como error.
     errores: lint.errores.filter((e) => !vencidos.some((v) => v.mensaje === e)),
     avisos: lint.avisos,
   };
+}
+
+// El 33,3 que se lee en el informe: un decimal, con coma, sin cero de más.
+const porcentaje = (p) => `${String(Math.round(p * 1000) / 10).replace('.', ',')} %`;
+const donde = (f) => `${f.journey} · paso ${f.paso}`;
+const unirY = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} y ${items.at(-1)}` : items[0]);
+
+// La fricción por paso (docs/cvdd.md §10), con eventos o sin ellos.
+function lineasPorPaso({ eventos, porPaso, porJourney, umbrales }) {
+  if (!eventos) {
+    const con = porPaso.filter((f) => f.referencia);
+    return [
+      '  Por paso: sin eventos no se calcula el tiempo observado ni el abandono (pasá --eventos <archivo.json> con lo que exportó PostHog, sección 10).',
+      ...(con.length
+        ? ['  Referencia de las corridas en modo test (más rápidas que una persona; con las primeras misiones pasa a ser la de ellas):', ...con.map((f) => `    ${donde(f)} «${f.ancla}»: ${f.referencia.ms} ms`)]
+        : ['  Sin tiempos por paso en las corridas en modo test: corré los journeys con Playwright para tener una referencia.']),
+    ];
+  }
+  const invalidos = eventos.invalidos === 1 ? '1 que no se entendió' : `${eventos.invalidos} que no se entendieron`;
+  const ilegibles = eventos.ilegibles > 0 ? `, ${eventos.ilegibles === 1 ? '1 línea que no se pudo leer' : `${eventos.ilegibles} líneas que no se pudieron leer`}` : '';
+  const lineas = [`Fricción por paso (eventos: ${eventos.archivo} · ${eventos.cvdd} de CVDD, ${invalidos}${ilegibles}; la referencia sale de las primeras ${umbrales.primerasMisiones} misiones y, hasta que las haya, de la última corrida en modo test):`];
+  const marcados = porPaso.filter((f) => f.marcas.length);
+  for (const f of marcados) {
+    const partes = [];
+    if (f.marcas.includes('tiempo')) {
+      const fuente = f.referencia.fuente === 'misiones' ? 'primeras misiones' : 'corridas en modo test, más rápidas que una persona';
+      const piso = f.referenciaUsada > f.referencia.ms ? `; se toma ${f.referenciaUsada} ms como mínimo` : '';
+      partes.push(`tarda ${f.observado.ms} ms (mediana de ${f.observado.muestras}), más del triple de su referencia de ${f.referencia.ms} ms (${fuente}${piso})`);
+    }
+    if (f.marcas.includes('abandono')) partes.push(`abandono de ${porcentaje(f.abandono.porcentaje)} (${f.abandono.abandonaron} de ${f.abandono.llegaron})`);
+    lineas.push(`  ⚠ ${donde(f)} «${f.ancla}»: ${partes.join('; ')}.`);
+  }
+  const otros = porPaso.filter((f) => !f.marcas.length && (f.observado || f.abandono));
+  const limite = `del triple de su referencia ni del ${Math.round(umbrales.abandono * 100)} % de abandono`;
+  if (!marcados.length) lineas.push(`  Ningún paso pasa ${limite}${otros.length ? ` (${otros.length} ${otros.length === 1 ? 'paso con datos' : 'pasos con datos'})` : ''}.`);
+  else if (otros.length) lineas.push(otros.length === 1 ? `  El otro paso con datos no pasa ${limite}.` : `  Los otros ${otros.length} pasos con datos no pasan ${limite}.`);
+  const deCorrida = porPaso.filter((f) => f.observado && f.referencia?.fuente === 'corridas');
+  if (deCorrida.length) {
+    lineas.push(deCorrida.length === 1
+      ? `  La referencia de ${donde(deCorrida[0])} sale de una corrida en modo test, más rápida que una persona: es orientativa hasta que haya misiones.`
+      : `  Las referencias de ${unirY(deCorrida.map(donde))} salen de corridas en modo test, más rápidas que una persona: son orientativas hasta que haya misiones.`);
+  }
+  for (const j of porJourney) {
+    const m = j.misiones;
+    lineas.push(`  ${j.journey}: ${j.iniciaron} ${j.iniciaron === 1 ? 'inició' : 'iniciaron'}, ${j.abandonaron} ${j.abandonaron === 1 ? 'abandonó' : 'abandonaron'}; misiones: ${m.aprobada} ${m.aprobada === 1 ? 'aprobada' : 'aprobadas'}, ${m.no_cumple} «no cumple», ${m.no_es_lo_que_quiero} «no es lo que quiero».`);
+  }
+  return lineas;
 }
 
 const textoFriccion = (f) => `${f.tipo === 'tiempo' ? 'tiempo' : 'errores'}: límite ${f.limite}${f.tipo === 'tiempo' ? ' s' : ''}, real ${f.real}${f.tipo === 'tiempo' ? ' s' : ''}`;
@@ -167,7 +238,7 @@ export function formatearInforme(i) {
   bloques.push([
     l.length ? `Fricción: ${l.length} ${l.length === 1 ? 'resultado superó' : 'resultados superaron'} un límite de su journey.` : 'Fricción: ningún resultado superó un límite de su journey.',
     ...l.map((f) => `  · ${f.journey} · ${f.archivo} · ${f.items.map(textoFriccion).join('; ')}`),
-    '  Todavía no se calcula (llega con la telemetría de v0.4): el paso que tarda más del triple de su referencia y el abandono mayor al 20%.',
+    ...lineasPorPaso(i.friccion),
   ]);
 
   if (i.ilegibles.length) bloques.push(i.ilegibles.map((a) => `No se pudo leer: ${a}`));

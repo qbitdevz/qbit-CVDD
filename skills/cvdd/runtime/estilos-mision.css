@@ -1,0 +1,2 @@
+/* Solo de la misión (panel.mjs): el build de ayuda no lleva estos estilos. */
+.cvdd-panel button[data-cvdd-ui='aprobar'], .cvdd-panel button[data-cvdd-ui='empezar'] { background: #146c43; border-color: #146c43; color: #fff; }

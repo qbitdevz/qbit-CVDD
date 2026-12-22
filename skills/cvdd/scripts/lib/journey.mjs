@@ -18,6 +18,16 @@ const esTexto = (v) => typeof v === 'string' && v.trim() !== '';
 const esMapa = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const esNumero = (v) => typeof v === 'number' && Number.isFinite(v);
 
+// Clave de `novedades`: la versión del contrato o de las reglas (un entero escrito como se lee: sin ceros a la izquierda, `02` no vale) o la fecha de
+// la línea de Cambios (AAAA-MM-DD, existente en el calendario).
+export function esClaveDeNovedad(clave) {
+  if (/^(?:0|[1-9]\d*)$/.test(clave)) return true;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clave);
+  if (!m) return false;
+  const f = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return f.getUTCFullYear() === Number(m[1]) && f.getUTCMonth() === Number(m[2]) - 1 && f.getUTCDate() === Number(m[3]);
+}
+
 function leerYaml(abs) {
   let texto;
   try {
@@ -124,6 +134,33 @@ export function leerEntornosValidacion(valor) {
   return { lista };
 }
 
+export const PROVEEDORES_TELEMETRIA = ['posthog', 'ninguno'];
+const CLAVES_TELEMETRIA = ['proveedor', 'consentimiento'];
+
+// `telemetria` de cvdd.yaml (docs/cvdd.md §4.1, §10): `proveedor` posthog o ninguno y, con posthog, `consentimiento: requerido`
+// (el único valor: CVDD no envía nada sin el consentimiento previo de la persona). Sin el bloque es «ninguno». Una clave que no
+// existe es un error: un tipeo no puede dejar el consentimiento sin leer.
+// → { telemetria } normalizada ({ proveedor, consentimiento? }) o { problemas: [mensaje] }.
+export function leerTelemetria(valor) {
+  if (valor === undefined || valor === null) return { telemetria: { proveedor: 'ninguno' } };
+  if (!esMapa(valor)) return { problemas: ['el campo «telemetria» de cvdd.yaml tiene que ser un mapa con «proveedor» y «consentimiento»'] };
+  const problemas = [];
+  for (const k of Object.keys(valor)) {
+    if (!CLAVES_TELEMETRIA.includes(k)) problemas.push(`telemetria.${k} no existe (las claves son «proveedor» y «consentimiento»)`);
+  }
+  const proveedor = typeof valor.proveedor === 'string' ? valor.proveedor.trim() : valor.proveedor;
+  if (valor.proveedor === undefined || valor.proveedor === null) problemas.push(`falta «telemetria.proveedor» en cvdd.yaml (${PROVEEDORES_TELEMETRIA.join(' o ')})`);
+  else if (!PROVEEDORES_TELEMETRIA.includes(proveedor)) problemas.push(`telemetria.proveedor «${valor.proveedor}» inválido (${PROVEEDORES_TELEMETRIA.join(' o ')})`);
+  const consentimiento = typeof valor.consentimiento === 'string' ? valor.consentimiento.trim() : valor.consentimiento;
+  if (valor.consentimiento !== undefined && valor.consentimiento !== null && consentimiento !== 'requerido') {
+    problemas.push(`telemetria.consentimiento «${valor.consentimiento}» inválido: el único valor es «requerido» (sección 10)`);
+  } else if (proveedor === 'posthog' && consentimiento !== 'requerido') {
+    problemas.push('con «telemetria.proveedor: posthog» falta «telemetria.consentimiento: requerido»: CVDD no envía nada sin el consentimiento previo de la persona (sección 10)');
+  }
+  if (problemas.length) return { problemas };
+  return { telemetria: { proveedor, ...(consentimiento === 'requerido' ? { consentimiento } : {}) } };
+}
+
 export function cargarConfig(raiz) {
   const abs = join(raiz, RUTA_CONFIG);
   const problemas = [];
@@ -170,12 +207,16 @@ export function cargarConfig(raiz) {
   }
   const { problema: deEntornos } = leerEntornosValidacion(data.entornos_validacion);
   if (deEntornos) p('config', deEntornos);
+  const { telemetria, problemas: deTelemetria } = leerTelemetria(data.telemetria);
+  for (const m of deTelemetria ?? []) p('config', m);
   const config = {
     ...data,
     fuente,
     roles: Array.isArray(data.roles) ? data.roles.filter(esTexto) : [],
     sin_mision: sinMision,
     codigo,
+    // Con la telemetría mal escrita no se asume nada: sin consentimiento claro, CVDD no envía (y el error ya cortó el lint y el build).
+    telemetria: telemetria ?? { proveedor: 'ninguno' },
   };
   // Sin una fuente usable no hay contra qué comprobar los journeys: tampoco hay config.
   return { config: fuente ? config : null, problemas };
@@ -277,6 +318,18 @@ export function validarJourney(data, roles, modo = 'bcdd') {
     else {
       for (const k of ['tiempo_maximo_s', 'errores_tolerados']) {
         if (data.limites[k] !== undefined && !esNumero(data.limites[k])) p('forma', `limites.${k} tiene que ser un número`);
+      }
+    }
+  }
+
+  // `novedades` (docs/cvdd.md §5.1): el texto de la tarjeta de novedad, que escribe el equipo, por versión (un número) o por fecha.
+  // Lo único que va a producción de un cambio del contrato: el texto de los Cambios nunca viaja.
+  if (data.novedades !== undefined && data.novedades !== null) {
+    if (!esMapa(data.novedades)) p('forma', 'novedades tiene que ser un mapa «versión: texto» (por ejemplo «2: "Ahora el pedido espera al encargado."»)');
+    else {
+      for (const [clave, texto] of Object.entries(data.novedades)) {
+        if (!esClaveDeNovedad(clave)) p('forma', `novedades: la clave «${clave}» no es una versión (un número como 2) ni una fecha AAAA-MM-DD`);
+        else if (!esTexto(texto)) p('forma', `novedades.${clave} tiene que ser un texto`);
       }
     }
   }

@@ -16,7 +16,13 @@ const RUNTIME = fileURLToPath(new URL('../../runtime/', import.meta.url));
 const VIRTUAL = 'virtual:cvdd';
 const RESUELTO = `\0${VIRTUAL}`;
 // Los módulos del runtime, con el mismo prefijo: el proyecto no necesita saber dónde está instalada la skill.
-const RUNTIME_VIRTUAL = { [`${VIRTUAL}/tour`]: 'tour.mjs', [`${VIRTUAL}/mision`]: 'mision.mjs', [`${VIRTUAL}/arranque`]: 'arranque.mjs' };
+const RUNTIME_VIRTUAL = {
+  [`${VIRTUAL}/tour`]: 'tour.mjs',
+  [`${VIRTUAL}/mision`]: 'mision.mjs',
+  [`${VIRTUAL}/arranque`]: 'arranque.mjs',
+  [`${VIRTUAL}/arranque-mision`]: 'arranque-mision.mjs',
+  [`${VIRTUAL}/telemetria`]: 'telemetria.mjs',
+};
 
 // El `mode` de Vite es el nombre del entorno del build: `validacion` solo compila para los de la lista de modo.mjs
 // (staging, development, test, qa, preview o `entornos_validacion` de cvdd.yaml), así que «production» (el `mode` de
@@ -27,19 +33,28 @@ const esProduccionPorDefecto = ({ mode }) => mode === 'production';
 // JSON que también es JavaScript válido en cualquier motor: U+2028 y U+2029 se escapan.
 const aJs = (v) => JSON.stringify(v).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
+// `off`: nada. `ayuda`: el tour, y solo si cvdd.yaml lo pide la telemetría y si hay Cambios que citan un journey las novedades.
+// `validacion`: además la misión (y su arranque). Cada pieza se importa solo cuando el modo la usa: el bundle de producción no
+// lleva misión, comprobaciones, contrato, datos, sello ni transporte (docs/cvdd.md §7.3).
 function moduloVirtual(modo, bundle) {
   if (modo === 'off') return 'export {};\n';
   const mision = modo === 'validacion';
+  const telemetria = Boolean(bundle.telemetria);
+  const novedades = Boolean(bundle.novedades);
   return [
     `import { iniciarTour } from '${VIRTUAL}/tour';`,
-    ...(mision ? [`import { iniciarMision } from '${VIRTUAL}/mision';`] : []),
+    ...(mision ? [`import { iniciarMision } from '${VIRTUAL}/mision';`, `import { crearMision } from '${VIRTUAL}/arranque-mision';`] : []),
+    ...(telemetria ? [`import { crearTelemetria } from '${VIRTUAL}/telemetria';`] : []),
     `import { arrancar } from '${VIRTUAL}/arranque';`,
     `export const modo = ${aJs(modo)};`,
     `export const build = ${aJs(bundle.build)};`,
     ...(mision ? [`export const entorno = ${aJs(bundle.entorno)};`] : []),
     `export const journeys = ${aJs(bundle.journeys)};`,
+    ...(novedades ? [`export const novedades = ${aJs(bundle.novedades)};`] : []),
     `export { iniciarTour${mision ? ', iniciarMision' : ''} };`,
-    `arrancar({ modo, build, ${mision ? 'entorno, ' : ''}journeys, iniciarTour${mision ? ', iniciarMision' : ''} });`,
+    ...(telemetria ? [`const telemetria = crearTelemetria({ proveedor: ${aJs(bundle.telemetria.proveedor)} });`] : []),
+    ...(mision ? [`const mision = crearMision({ build, entorno, journeys, iniciarMision, ${telemetria ? 'telemetria' : 'telemetria: null'} });`] : []),
+    `arrancar({ modo, build, ${mision ? 'entorno, ' : ''}journeys, iniciarTour${novedades ? ', novedades' : ''}${telemetria ? ', telemetria' : ''}${mision ? ', mision' : ''} });`,
     '',
   ].join('\n');
 }
@@ -68,6 +83,8 @@ export function cvdd({ raiz = process.cwd(), modo, build, entorno, esProduccion 
         });
         if (!r.ok) throw new Error(`CVDD: los journeys no son válidos, no se generó nada:\n${r.problemas.map((p) => `  · ${p}`).join('\n')}`);
         bundle = r.bundle;
+        // Lo que no se entiende de los Cambios del contrato avisa y sigue: nunca corta el build.
+        avisos.push(...r.avisos.map((a) => `CVDD: ${a}`));
         if (bundle.journeys.length === 0) {
           avisos.push(efectivo === 'validacion'
             ? 'CVDD: no hay ningún journey con modo «mision» ni «ayuda»: el bundle va vacío.'

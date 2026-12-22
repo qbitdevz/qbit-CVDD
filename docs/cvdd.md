@@ -185,6 +185,12 @@ telemetria:
   Igual en los dos modos.
 - `produccion` es una URL o una lista de URLs de producción. También se puede pasar con la variable
   `CVDD_URL_PRODUCCION` (separadas por coma o espacio). Ver la sección 7.2.
+- `telemetria` es opcional. Sin el bloque, o con `proveedor: ninguno`, CVDD no envía nada y el bundle no lleva ni el código de telemetría.
+  `proveedor` es `posthog` o `ninguno`. Con `posthog`, `consentimiento` es obligatorio y su único valor es `requerido`: CVDD no envía ningún
+  evento hasta que la aplicación conceda el consentimiento de la persona (sección 10). CVDD no agrega ninguna dependencia de analítica: usa el
+  cliente de PostHog que la aplicación ya tiene. `cvdd lint` y el build dan error si el bloque no es un mapa, si falta `proveedor`, si tiene
+  otro valor, si con `posthog` falta `consentimiento: requerido`, si `consentimiento` dice otra cosa o si hay una clave que no existe (un
+  error de tipeo no puede dejar el consentimiento sin leer).
 - `entornos_validacion` es una lista de nombres de entorno para los que se puede compilar `CVDD_MODO=validacion`
   (sección 7.3). Sin ella valen `staging`, `development`, `test`, `qa` y `preview`; con ella, solo los que ella
   nombra. Se compara sin mayúsculas ni espacios, y `producción` en NFC o NFD (con la tilde suelta) es la misma
@@ -327,6 +333,23 @@ una o más reglas, sin requisito).
 | `comprobacion` | Sí | Cómo se verifica el resultado de forma automática (sección 5.3). |
 | `limites` | No | Tiempo y errores tolerados antes de marcar fricción (sección 10). |
 | `modos` | No | En qué modos se usa: `test`, `mision`, `ayuda`. Por defecto, los tres. |
+| `novedades` | No | El texto de la tarjeta de novedad de este journey, por versión: `{ <versión>: "<texto>" }` (v0.4). Lo escribe el equipo; si no hay uno para esa versión, la tarjeta usa una plantilla fija con el `titulo`. Ver abajo y la sección 7.3. |
+
+**`novedades` (opcional).** Es lo único que viaja a producción de un cambio del contrato: el texto de los Cambios de BCDD (o de `reglas.md`) **nunca** llega a un bundle (sección 7.3). Cuando una
+versión cambia lo que muestra este journey, la tarjeta de novedad dice, por defecto, `Cambió cómo funciona: «<titulo>». ¿Querés ver el recorrido?`; si el equipo quiere decir otra cosa, la escribe acá:
+
+```yaml
+novedades:
+  2: "Ahora un pedido que pasa el crédito espera la aprobación del encargado."     # versión 2 del contrato (modo bcdd)
+  2026-12-12: "El descuento ya no se suma a otra promoción."                       # modo propia: la fecha de la línea de Cambios (o su «vN»)
+```
+
+La clave es el número de versión (`orden` de la entrada `### vN` del contrato) o, en modo `propia`, la fecha `AAAA-MM-DD` de la línea de Cambios o su `vN` si la lleva. El número se escribe **canónico**: sin ceros a la
+izquierda (`2`, no `02` ni `007`; `0` vale). Una clave que no es un número canónico ni una fecha existente, o un valor que no es un texto, es un error de `validarJourney` (`novedades: la clave «02» no es una versión (un número
+como 2) ni una fecha AAAA-MM-DD`). Una clave válida que **no coincide con ningún cambio de ese journey** (una versión que no existe, una entrada «(redacción)», una fecha en un contrato BCDD, donde la clave es la versión)
+nunca se usa: el lint y el build lo **avisan**, con el journey y la clave y sin el texto (`J-01: «novedades.7» no coincide con ningún cambio de este journey en los Cambios (por versión o fecha): ese texto no se usa.`). `cvdd lint` revisa cada texto como `dice` (sección 9: largo, frases y jerga, **error**) y **avisa** si lleva `|`, `·`, un correo o una serie de
+dígitos que parece un teléfono (7 o más; un importe con `$`, `€` o `£` y una fecha `AAAA-MM-DD` no cuentan): `J-01: «novedades.2» se ve en producción y no debería llevar datos de una persona (contiene un correo electrónico): sacalos.`
+El aviso nunca repite el texto. El build avisa lo mismo, sin cortar, y además avisa **sin repetirlo** cuando un texto no cumple la sección 9, aunque en el lint sea un error (`J-01: «novedades.2» no cumple la sección 9 (más de 25 palabras, más de 2 frases y jerga técnica): se ve en producción tal cual; corregilo (cvdd lint dice qué).`). El campo no entra a la huella del journey ni al bundle de `validacion`: es de la tarjeta.
 
 El bloque `contrato:` se llama y se escribe igual en los dos modos (sección 4.2); BCDD lo lee tal cual en
 `scripts/cobertura.mjs`. En modo `propia` es solo `version` y `rn`:
@@ -513,7 +536,8 @@ Cómo se comprueba (v0.2):
 - Cada corrida del runner de Playwright deja un registro por journey en `test-results/cvdd/J-NN.json`
   (o en la carpeta de `CVDD_CORRIDAS`): `{ cvdd, journey, build, huella, resultado, fecha }`. Es salida de
   ejecución: no se versiona. Una corrida nueva reemplaza a la anterior, así que si ahora falla deja de valer
-  la que había pasado.
+  la que había pasado. (Una corrida que pasó deja además una copia en `J-NN.ok.json`, que solo usa el informe
+  de fricción como referencia de tiempo, sección 10.2: no habilita ninguna misión.)
 - El **build** es `CVDD_BUILD` (en CI, el commit) o, sin ella, el commit de git abreviado; con cambios
   sin confirmar termina en `+sucio`. Un build `+sucio` o sin id no se ofrece nunca. Un `CVDD_BUILD` que no es un
   id válido (letras, números y `. _ + -`, hasta 64 caracteres) o un `--build` inválido es un error de una línea
@@ -734,7 +758,7 @@ quede fuera del bundle:
 | `CVDD_MODO` | Qué entra en el bundle | Dónde se permite |
 |---|---|---|
 | `off` | Nada de CVDD | Cualquier entorno |
-| `ayuda` | Solo el tour de ayuda | Cualquier entorno, incluido producción |
+| `ayuda` | Solo el tour de ayuda y sus novedades, y la telemetría de recorrido si `cvdd.yaml` la pide (sección 10). Sin misión, comprobaciones, contrato, datos, sello ni transporte del resultado | Cualquier entorno, incluido producción |
 | `validacion` | Tours, misiones y comprobaciones | Solo para un entorno explícito de la lista (`staging`, `development`, `test`, `qa`, `preview`, o `entornos_validacion` de `cvdd.yaml`); producción o cualquier otro nombre, vacío o desconocido: el build falla antes de generar nada |
 
 `validacion` se compila solo cuando el nombre del entorno del build (el `mode` de Vite, o `--para` en la receta
@@ -771,7 +795,11 @@ export default defineConfig({ plugins: [cvdd({ raiz: __dirname })] });
 ```
 
 - `off`: la rama es código muerto y no queda nada de CVDD en el bundle.
-- `ayuda`: entra solo el tour y los journeys con modo `ayuda`, sin comprobaciones, límites ni contrato.
+- `ayuda`: entra solo el tour y los journeys con modo `ayuda`, sin comprobaciones, límites ni contrato; si hay Cambios que citan a esos journeys, sus
+  novedades; y, si `cvdd.yaml` pide `telemetria: posthog`, la telemetría de recorrido. El arranque de la misión es un módulo aparte
+  (`runtime/arranque-mision.mjs`) que solo importa `validacion`: el bundle de producción no lleva ni el nombre de un evento de la misión (se comprueba en
+  `skills/cvdd/tests/runtime/ayuda-produccion.test.mjs`: compila la demo con `CVDD_MODO=ayuda` y mode «production» y busca en todo lo que emite Vite cada texto
+  y símbolo de la misión, las comprobaciones, el contrato, los datos, el sello y el receptor).
 - `validacion`: entran tour y misión, y el build deja `cvdd/misiones.json` con el build, **el entorno para el que se compiló** (el `mode`,
   normalizado: `staging`) y la huella de cada misión. El bundle de `validacion` no se arma sin ese entorno (ausente, `null`, vacío o que no es
   texto): la evidencia (sección 8.2) no diría dónde se probó.
@@ -792,18 +820,80 @@ export default defineConfig({ plugins: [cvdd({ raiz: __dirname })] });
   no cuenta. `inicio` y `fin` del resultado siguen siendo la hora real.
 - Probado con Vite 8 y Driver.js 1.14; el servidor de desarrollo de Vite todavía no está probado.
 
+#### Ayuda en producción y tours de novedades (v0.4)
+
+Con `CVDD_MODO=ayuda` (mode «production» incluido) la aplicación puede mostrar la ayuda de cada pantalla. Todo está en `window.cvdd`:
+
+| Llamada | Qué hace |
+|---|---|
+| `cvdd.ayuda(id)` | Lanza el tour del journey `id` (tiene que tener modo `ayuda`; si no, error). Con `{ primeraVez: true }` lo lanza solo si la persona no lo completó antes y devuelve `null` si ya lo hizo. |
+| `cvdd.ayuda()` | La ayuda de **esta pantalla**: los journeys de `ayuda` cuya `ruta` es la de la página. Con uno, lo lanza; con varios, abre un menú (**uno a la vez**: si ya hay uno abierto, es ese) que dice cuáles ya hizo la persona; sin ninguno, avisa en la consola. Lo que la persona elige del menú **corre aunque ya lo haya hecho**. Una segunda llamada con el menú abierto lo **vuelve a dibujar** con los items y el callback de esa llamada (y lo cierra si ya no hay menú que mostrar). |
+| `cvdd.ayuda(undefined, { primeraVez: true })` (o `cvdd.ayuda({ primeraVez: true })`) | La ayuda de esta pantalla ofrecida **solo si falta algo**: `primeraVez` filtra lo que se ofrece solo, no lo que la persona pide. Si ya completó todos los recorridos de la pantalla devuelve `null` y no abre nada; si le falta uno, lo lanza; si le faltan varios, el menú trae solo esos. |
+| `cvdd.yaVisto(id)` | `true` si la persona completó ese tour (por ejemplo, para quitar una insignia). |
+| `cvdd.usuario(id)` | Dice quién es la persona: lo que se recuerda es **por usuario**. Sin esto es un solo cajón del navegador. El id es solo la clave local: nunca se envía. Tiene que ser un texto no vacío (o un número): `undefined`, `null`, `''` u otra cosa se rechaza con un aviso en la consola (`CVDD: cvdd.usuario(id) necesita un identificador de texto no vacío (o un número); se sigue con el usuario anterior.`) y el usuario sigue siendo el de antes. Si ya se ofreció una novedad, se vuelve a decidir para esta persona (abajo). |
+| `cvdd.ofrecerNovedad()` | Vuelve a buscar la novedad de esta pantalla (para una SPA que cambia de pantalla sin recargar). Al cargar la página se hace solo. **Solo ofrece si no hay una guía abierta** (el tour de la dirección o el de `cvdd.ayuda(id)`): con una abierta no hace nada. |
+| `cvdd.iniciarTour(id, opciones)` | Como antes (`alTerminar`, `alAbandonar`); ahora también recuerda el tour completado y avisa a la telemetría. |
+| `cvdd.consentir()`, `cvdd.retirarConsentimiento()`, `cvdd.configurarTelemetria({ cliente, consentimiento })` | La telemetría (sección 10). |
+
+El botón «?» de la ayuda es de la aplicación (CVDD no dibuja ninguno en producción): `<button type="button" onclick="window.cvdd?.ayuda()">?</button>`
+(con `?.`, para que ande también cuando el build es `off`). `?cvdd=J-NN` en la dirección sigue abriendo el tour de ese journey.
+
+**Qué se recuerda.** En `localStorage`, con la clave `cvdd:v1:<usuario>:tours` (`{ "J-01": "2026-12-22T10:00:00.000Z" }`: qué tours completó y cuándo) y
+`cvdd:v1:<usuario>:novedades` (`{ "J-01|<origen>": 2 }`: hasta qué versión de las novedades vio). Solo ids de journey, fechas y números de versión; nada de lo que la
+persona escribió. Sin `localStorage` (modo privado, cuota llena, datos rotos) recuerda mientras la página siga abierta y nunca falla.
+
+**Tours de novedades.** Al compilar (`ayuda` y `validacion`) se lee la sección «Cambios» de la fuente de reglas, sin modificarla (`scripts/lib/cambios.mjs`). **Privados por construcción:
+ningún texto de Cambios llega a un bundle.** Los Cambios solo deciden *qué journeys de `ayuda` tienen una novedad y de qué versión*; lo que dice la tarjeta no sale de ahí.
+
+- **Dónde.** Contrato BCDD (`## 5. Cambios`, o `## 5. Changes`; en un contrato dividido, la de cada módulo): el formato de BCDD, una entrada `### vN — fecha — motivo` por versión,
+  la más nueva arriba, con líneas `- **Etiqueta:** IDs y texto` (una línea que sigue sangrada continúa la anterior). En **modo `propia`** (`cvdd/reglas.md`, `## Cambios`) una
+  línea por cambio que empieza con su fecha (`- 2026-12-12 · RN-02 ahora no se suma a otra promoción`; también en tabla, con un `vN` antes de la fecha si lo lleva).
+- **Qué selecciona.** Una línea de una entrada **que cita una RN o un REQ que cita un journey con modo `ayuda`** (con la tabla de equivalencias de ID, un ID viejo y el nuevo son el mismo) y que es una
+  **línea de cambio** da una novedad a ese journey, para la versión de su entrada. En un contrato BCDD es de cambio si lleva una de las 13 etiquetas con que BCDD los escribe: «Nuevo»/«Nueva», «Modificado»/«Modificada»,
+  «Eliminado»/«Eliminada», «Regla modificada», «Regla nueva», «Regla eliminada», «Requisito nuevo/modificado/eliminado» y «Pasa a fuera de alcance» (sin distinguir mayúsculas ni tildes). En modo `propia` (sin etiquetas), si
+  no empieza con «Aprobado…», «Aprobó…», «Entregado…», «Entregó…», «Confirmado…», «Confirmó…» o «Aprobación del cliente/del equipo…». Una entrada (o una línea) «**(redacción)**» **no es una novedad**, igual que las marcas
+  internas de BCDD «Diferencia detectada», «Contradicción atajada», «construido a riesgo» y «Línea base», y las aprobaciones y entregas de BCDD. Solo `\n` (y `\r\n`) termina una línea, así que **los números de línea de los avisos son los del archivo**: U+2028, U+2029 y U+0085 son un carácter más de la línea (no la parten ni corren la numeración).
+  Esa decisión mira cómo es la línea, **no la usa para nada más**: no se copia ni una palabra a ningún archivo emitido (probado con nombres, correos, medios y fechas de aprobación escritos de todas las formas que se
+  encontraron: `— Zoilo Quispe, 2026-03-20, mail, v3`, `∙`, `·` sin espacios, `(confirmó zoilo.q@cliente.com)`, `aprobado por …`, una continuación sangrada, `Confirmó Rosa el cambio de RN-01`; `ayuda-produccion.test.mjs`).
+- **Una etiqueta desconocida avisa.** Una línea de un contrato BCDD que cita lo que muestra un journey de `ayuda` pero no lleva una etiqueta de cambio ni es una aprobación, una entrega o una marca interna de BCDD no se descarta
+  en silencio: `CVDD: bcdd/contrato.md: Cambios: la línea 77 cita lo que muestra J-01 pero no lleva una etiqueta de cambio de BCDD (Nuevo, Modificado, Eliminado, Regla modificada…): no genera novedad (si es un cambio, usá una de esas etiquetas).`
+  El aviso lleva el número de línea del archivo, **nunca su texto**. **BCDD no define marcas de cambio en inglés** (la sección se lee como `## 5. Changes`, pero sus etiquetas son las de arriba): una entrada con etiquetas en
+  inglés (`New:`, `Modified:`) no da novedades y avisa.
+- **Qué dice la tarjeta.** Una plantilla fija en español con el `titulo` del journey (que ya está en el bundle): `Cambió cómo funciona: «<titulo>». ¿Querés ver el recorrido?` y, en la pantalla inicial del tour, `Cambió cómo
+  funciona: «<titulo>». Te mostramos el recorrido.` Si el equipo escribió un texto para esa versión en `novedades` del journey (sección 5.1), la tarjeta y la pantalla inicial dicen ese texto en lugar de la plantilla. El texto
+  del equipo se revisa como `dice` (sección 9) y el lint avisa si lleva `|`, `·`, un correo o un teléfono. Si dos versiones están pendientes, la tarjeta es la de la más nueva y usa el texto de esa versión.
+- **Nunca corta el build.** Una entrada que no se entiende (`### Versión tres`, una línea sin fecha en modo `propia`, texto fuera de una entrada, falta la sección) se avisa y se salta: `CVDD: bcdd/contrato.md: Cambios: no entendí la entrada de la línea 80
+  (tiene que ser «### vN — fecha — motivo»): no se usa para las novedades.` (el plugin lo muestra en el registro de Vite; `generar.mjs`, por stderr). **Ningún aviso del build ni del lint repite texto de Cambios** (puede llevar nombres o
+  correos y los avisos llegan a los registros de CI): solo el archivo y el número de línea. Las otras dos formas: `…: Cambios: hay texto fuera de una entrada «### vN» (en la línea 16): no se usa para las novedades.` y, en modo `propia`,
+  `…: Cambios: no entendí la línea 19 (tiene que empezar con la fecha AAAA-MM-DD): no se usa para las novedades.`
+- **Qué llega al bundle.** Solo `{ journey, origen, orden }` y, si el equipo lo escribió, `texto`: sin ID de RN o REQ, sin la ruta del contrato (el `origen` son 6 caracteres del hash de la ruta), sin ningún texto de los Cambios. El
+  `orden` es el número de versión (modo `propia`: la fecha como AAAAMMDD).
+- **Una vez por persona y por versión.** Al cargar una pantalla se ofrece, como máximo una a la vez, la novedad de un journey de `ayuda` de esa ruta con «Ver cómo funciona» (el tour,
+  que empieza por la pantalla de la novedad) o «Ahora no»; cualquiera de las dos la da por vista. Quien ya vio la versión N de ese journey ve las siguientes como una sola novedad (la de la más nueva). Quien nunca
+  vio ninguna ve solo la de la **última** versión del contrato (no se le cuenta la historia de una pantalla que recién conoce). Cerrar la pantalla de la novedad no es abandonar el paso 1 (y la novedad
+  queda vista); cerrar el tour de una novedad ya empezado sí es abandonar el paso que seguía, con `modo: novedad`.
+- **Se decide para la persona que se conoce al mostrarla.** La novedad se elige al cargar la página, y la aplicación suele saber quién es la persona un poco después (`cvdd.usuario(id)`). Cuando lo dice, CVDD
+  vuelve a decidir para esa persona: si ya vio esa versión, **retira el aviso** (no se queda en pantalla ni vuelve a salir en la carga siguiente); si le toca otro, lo cambia; si le toca el mismo, lo deja
+  como está. Lo que la persona responde queda anotado para **ella**, no para «anonimo». Conviene llamar a
+  `cvdd.usuario(id)` apenas se sepa quién es: hasta entonces se ve el aviso de quien no se sabe quién es (un destello si la respuesta tarda).
+- **Nunca encima de una guía.** Mientras haya una guía abierta no se abre una tarjeta de novedad nueva, ni al cargar ni con `cvdd.ofrecerNovedad()` a mano (que solo ofrece cuando no hay una guía abierta, sea el tour de la dirección o el de `cvdd.ayuda(id)`; cuando la guía se cierra, vuelve a ofrecer): una guía está en curso desde que empieza hasta que se cierra (termina o la persona la cierra; no depende de que
+  el tour devuelva una promesa `terminado`), y `cvdd.usuario(id)` en ese lapso solo retira, nunca abre. Con `?cvdd=J-NN` en la dirección (sea con `&cvdd-modo=ayuda` o sin él, en un build de `ayuda`) esa carga **no ofrece ninguna
+  novedad por su cuenta**, tampoco si la aplicación llama a `cvdd.usuario(id)` antes de que el tour empiece; `cvdd.ofrecerNovedad()` a mano funciona cuando esa guía se cierra.
+
 #### Receta genérica (webpack, Next, esbuild)
 
 1. Definir `__CVDD_MODO__` con el valor de `CVDD_MODO` (`define` de esbuild, `DefinePlugin` de webpack,
    `env`/`define` de Next).
-2. Poner el mismo punto de contacto, con la importación dinámica de un módulo propio que importe
-   `runtime/arranque.mjs`, `runtime/tour.mjs` (y `runtime/mision.mjs` si el modo es `validacion`; ahí `arrancar` recibe además el `entorno`
-   del bundle, junto con `modo`, `build` y `journeys`).
+2. Poner el mismo punto de contacto, con la importación dinámica de un módulo propio que importe `runtime/arranque.mjs` y `runtime/tour.mjs` y llame
+   `arrancar({ modo, build, journeys, iniciarTour, novedades, telemetria })` con lo que trae el bundle: `novedades` solo si el bundle las trae y `telemetria` solo si trae
+   `telemetria` (`crearTelemetria({ proveedor: bundle.telemetria.proveedor })` de `runtime/telemetria.mjs`). Con `validacion` además `runtime/mision.mjs` y
+   `runtime/arranque-mision.mjs`: `arrancar` recibe también `entorno` y `mision: crearMision({ build, entorno, journeys, iniciarMision, telemetria })`.
 3. Generar los journeys con
    `node <skill>/scripts/bundle/generar.mjs --modo validacion --para staging --salida cvdd-bundle.json`.
    La herramienta tiene que cargar CSS (Driver.js trae `driver.css`). `--para` tiene que ser un entorno de la
    lista de la sección 7.3: producción, un nombre desconocido, vacío o no decir `--para` rechaza `validacion`
-   (sale con 1 y no escribe nada), igual que un `CVDD_BUILD` inválido o sin id de build.
+   (sale con 1 y no escribe nada), igual que un `CVDD_BUILD` inválido o sin id de build. El JSON lleva `novedades` y `telemetria` cuando corresponde, y lo que no se
+   entiende de los Cambios del contrato sale por stderr (`CVDD: …`) sin cortar nada.
 
 La verificación de la etapa v0.2 compila la demo sin CVDD y con `CVDD_MODO=off` y compara los archivos que
 emite Vite: son idénticos byte a byte (`skills/cvdd/tests/runtime/off.test.mjs`).
@@ -989,13 +1079,15 @@ de la sesión y `mision.mjs registrar` (sección 7.2).
 
 ## 9. Texto para personas
 
-Los campos `titulo`, `dice` y `espera` los lee alguien en su primer día de trabajo.
+Los campos `titulo`, `dice`, `espera` y `novedades` los lee alguien en su primer día de trabajo.
 
 - Máximo dos frases y 25 palabras por paso.
 - Describe acciones y consecuencias de negocio: "Al aprobarlo, el pedido pasa al depósito".
 - Sin jerga técnica. El lint rechaza, entre otras: API, endpoint, payload, backend, frontend, DOM,
   query, schema, estado (en sentido técnico), null, token, request, response, JSON.
 - En el idioma del cliente, con la variante que usa el contrato.
+- `novedades` (sección 5.1) se revisa igual que `dice` (largo, frases y jerga son errores del lint) y además **avisa** si lleva `|`, `·`, un correo o una serie de dígitos que parece un teléfono: es un texto que se
+  ve en producción tal cual y no es lugar para datos de personas. La plantilla de la tarjeta (`Cambió cómo funciona: «<titulo>»…`) es fija y la lleva el runtime: el texto de los Cambios del contrato nunca se muestra.
 
 ## 10. Telemetría de uso
 
@@ -1019,8 +1111,80 @@ Reglas:
 - Grabación de sesión desactivada por defecto; si se activa, con enmascarado de todos los campos.
 - El tiempo de referencia de cada paso sale de las corridas en modo `test` y de las primeras misiones,
   no de una estimación. Un paso que tarda más del triple de su referencia, o con abandono mayor al
-  20%, se marca con fricción en el informe. (Desde v0.3 el informe ya cuenta los resultados cuyo journey superó sus `limites`; la regla por paso
-  y por abandono necesita estos eventos y llega con v0.4.)
+  20%, se marca con fricción en el informe. (Desde v0.3 el informe cuenta los resultados cuyo journey superó sus `limites`; desde v0.4 calcula además la
+  regla por paso y por abandono, con estos eventos: abajo.)
+
+### 10.1 Cómo se envía (v0.4)
+
+- **Cliente.** CVDD no agrega ninguna dependencia de analítica: usa el cliente de PostHog que la aplicación ya tiene (`window.posthog`) o el que le pase con
+  `cvdd.configurarTelemetria({ cliente })`. De todo el cliente solo llama `capture(evento, propiedades)`; no toca la grabación de sesión (sigue como la dejó la
+  aplicación: desactivada por defecto), ni `identify`, ni el opt-in o el opt-out. Si la persona se dio de baja en PostHog (`has_opted_out_capturing()` devuelve **cualquier valor verdadero**, no solo `true`; si lanza, tampoco se envía), no envía. Sin cliente, o con
+  uno que falla, no pasa nada y nunca lanza. La telemetría solo existe si `cvdd.yaml` pide `telemetria: { proveedor: posthog, consentimiento: requerido }` (sección 4.1).
+- **Consentimiento previo.** CVDD no muestra ningún cartel de consentimiento: es de la aplicación, que lo guarda según la ley aplicable. Hasta que la aplicación llame
+  `cvdd.consentir()` no se envía nada **ni se lee ninguna propiedad del cliente** (ni siquiera para ver si tiene `capture`); `cvdd.retirarConsentimiento()` lo corta en el acto y **gana siempre,
+  también con una función `consentimiento`**, hasta que se vuelva a llamar a `cvdd.consentir()`. Lo que pasa antes **no se guarda ni se reenvía** después. Si la aplicación ya tiene su gestor de
+  consentimiento, `cvdd.configurarTelemetria({ consentimiento: () => gestor.acepto('analitica') })` lo consulta en cada envío y tiene que devolver exactamente `true` (cualquier otra
+  cosa, o un error, es «no»; con esa función, `consentir()` solo levanta un `retirarConsentimiento()` anterior; no reemplaza lo que dice la función. `configurarTelemetria({ consentimiento: null })` vuelve a depender de `consentir()`).
+- **Qué se envía.** Una lista cerrada de propiedades, armada en `runtime/telemetria.mjs`: `journey` (`J-01`), `modo` (`ayuda`, `novedad` o `mision`), `paso` (la posición, desde 1, como
+  «Paso 1 de 4»), `ancla` (el `data-cvdd-id` del paso), `ms` (lo que tardó el paso, entero) y, en la misión, `resultado` y `duracion_s`. **Nunca** se envían valores tipeados: lo que la
+  persona escribe o elige, el `valor` y el `dice` del paso, la cita, lo que se vio, el nombre y el rol de quien hace la misión no tienen por dónde entrar (se prueba escribiendo un
+  secreto en un paso `cambio` y revisando cada llamada al cliente, en un navegador real con un cliente que anota todo lo que se le hace). Cada evento lleva **exactamente** estas propiedades y ninguna más:
+  `cvdd_journey_iniciado` → `journey`, `modo`; `cvdd_paso_completado` → `journey`, `modo`, `paso`, `ancla`, `ms`; `cvdd_journey_abandonado` → `journey`, `modo`, `paso`, `ancla`;
+  `cvdd_mision_resultado` → `journey`, `modo`, `resultado`, `duracion_s`. Lo que dice una tarjeta de novedad (la plantilla, el texto del equipo o cualquier cosa de los Cambios) tampoco sale: de una novedad solo se envía el `modo: novedad` del recorrido. El evento de la misión **no sale sin un `resultado` válido** (`aprobada`, `no_cumple` o `no_es_lo_que_quiero`): journey y modo no bastan.
+
+```js
+posthog.capture('cvdd_journey_iniciado',   { journey: 'J-01', modo: 'ayuda' });
+posthog.capture('cvdd_paso_completado',    { journey: 'J-01', modo: 'ayuda', paso: 2, ancla: 'sel-comprador', ms: 1830 });
+posthog.capture('cvdd_journey_abandonado', { journey: 'J-01', modo: 'ayuda', paso: 3, ancla: 'sel-producto' });
+posthog.capture('cvdd_mision_resultado',   { journey: 'J-01', modo: 'mision', resultado: 'aprobada', duracion_s: 42 });
+```
+
+  `cvdd_journey_abandonado` lleva el paso que la persona no llegó a hacer. Cerrar la guía con todos los pasos hechos (la pantalla final del tour) o la pantalla inicial de una novedad
+  no es un abandono (la pantalla en que estaba la persona la dice Driver.js al cerrar: cerrar el tour de una novedad justo después de «Empezar» sí es abandonar el paso 1).
+  `cvdd_mision_resultado` es del build de `validacion`: el de producción no lleva ni el nombre.
+
+### 10.2 Fricción en el informe (v0.4)
+
+`cvdd informe [carpeta] --eventos <archivo.json>` calcula la fricción por paso. **No hay red**: el informe no llama a PostHog; lee lo que la persona exportó.
+
+- **El archivo** (lo que exporta PostHog de los eventos `cvdd_*`; todo lo demás se ignora): una lista JSON de eventos, la respuesta de la API de eventos
+  (`{ "results": [...] }`, o `{ "events": [...] }`), una consulta con `{ "columns": [...], "results": [[...]] }` o un evento JSON por línea. Cada evento: `event`, `timestamp` y
+  `properties` (un objeto, o su JSON como texto; sin `properties` valen las del evento mismo):
+
+  ```json
+  { "results": [
+    { "event": "cvdd_paso_completado", "timestamp": "2026-04-01T12:00:05Z", "distinct_id": "u1",
+      "properties": { "journey": "J-01", "modo": "ayuda", "paso": 2, "ancla": "sel-comprador", "ms": 1830, "$lib": "web" } },
+    { "event": "cvdd_journey_abandonado", "timestamp": "2026-04-01T12:01:00Z",
+      "properties": { "journey": "J-01", "modo": "ayuda", "paso": 3, "ancla": "sel-producto" } }
+  ] }
+  ```
+
+  Un evento de CVDD que no cumple la forma de arriba se cuenta como «que no se entendió» y no se usa. Un archivo que no es de eventos o no se puede leer: `✖ No se pudo leer --eventos …`, salida 1, sin
+  informe a medias (hasta 100 MB, medidos en **bytes**, antes de leerlo entero). En un archivo con un evento por línea, **una línea que no se pueda leer no tira el archivo**: se cuenta como ilegible
+  (`friccion.eventos.ilegibles` en `--json`; en el texto, `…, 2 líneas que no se pudieron leer`) y las demás valen; solo si ninguna se entiende es un error.
+- **Referencia de un paso** («sale de las corridas en modo test y de las primeras misiones, no de una estimación»): la **mediana** de lo que tardó ese paso en las **primeras 5 misiones**
+  (eventos `modo: mision`, por fecha) y, mientras no haya misiones, la de la última **corrida en modo `test`** que pasó (**aunque después haya fallado otra**: la regla de publicación de 7.1 mira
+  la última corrida de todas, pero la referencia de tiempo no se pierde porque la siguiente falle). Cada corrida del runner de Playwright guarda en su registro
+  (`test-results/cvdd/J-NN.json`) lo que tardó cada paso (`pasos: [{ ancla, ms }]`), y una corrida que pasó deja además una copia en `J-NN.ok.json` que la siguiente corrida no pisa si falla. Una corrida automática es más rápida que una persona: el informe dice cuándo la referencia sale de ahí y que
+  entonces es orientativa; con las primeras misiones pasa a ser la de ellas.
+- **Observado:** la mediana de lo que tardó el paso en el resto de los eventos (las demás misiones y los tours). **Fricción por tiempo** si es **más del triple** de la referencia (exactamente el triple no cuenta).
+  Una referencia **menor de 100 ms se toma como 100 ms** para esta regla (con una de 0 ms nada podría marcarse nunca, y por debajo de eso la diferencia es ruido de medición): el informe muestra la referencia
+  real y dice cuando usó el mínimo (`…más del triple de su referencia de 0 ms (primeras misiones; se toma 100 ms como mínimo)`); en `--json`, `referencia` es la real y `referenciaUsada` la que se usó. El texto dice «más del triple»
+  y no una cantidad de veces (3001 ms sobre 1000 ms no es «3 veces»); `veces` en `--json` es el cociente exacto.
+- **Abandono de un paso:** de quienes llegaron a él (lo hicieron o lo dejaron), cuántos lo dejaron. **Fricción por abandono** si es **mayor al 20%** (el 20% justo no cuenta). El informe muestra cuántos fueron
+  (`33,3 % (2 de 6)`): con pocos datos el porcentaje no es confiable.
+- **Sin eventos** el informe dice qué no puede calcular (el tiempo observado y el abandono) y muestra la referencia que hay en las corridas; con `--json`, `friccion.porPaso` lleva una fila por paso con
+  `referencia`, `referenciaUsada`, `observado`, `veces`, `abandono` y `marcas`, y `friccion.eventos` es `null`. Las opciones: `--eventos <archivo.json>` y `--corridas <carpeta>` (por defecto `test-results/cvdd` o `CVDD_CORRIDAS`).
+
+```
+Fricción por paso (eventos: eventos.json · 18 de CVDD, 0 que no se entendieron; la referencia sale de las primeras 5 misiones y, hasta que las haya, de la última corrida en modo test):
+  ⚠ J-01 · paso 1 «btn-nuevo-pedido»: tarda 3500 ms (mediana de 3), más del triple de su referencia de 1000 ms (primeras misiones).
+  ⚠ J-01 · paso 2 «sel-comprador»: abandono de 33,3 % (2 de 6).
+  El otro paso con datos no pasa del triple de su referencia ni del 20 % de abandono.
+  Las referencias de J-01 · paso 2 y J-01 · paso 3 salen de corridas en modo test, más rápidas que una persona: son orientativas hasta que haya misiones.
+  J-01: 1 inició, 2 abandonaron; misiones: 0 aprobadas, 0 «no cumple», 0 «no es lo que quiero».
+```
 
 ## 11. La skill CVDD
 
@@ -1035,26 +1199,26 @@ instalador de un comando.
 | Antes de ofrecer misiones o en CI | **Verificar:** corre el lint y los journeys en modo `test` |
 | Se va a hacer una sesión con el cliente | **Misión:** `mision.mjs preparar` lista las misiones que se pueden ofrecer (sección 7.1: corrida en `test` sobre el mismo build y contrato que no esté en `borrador`) y arma el mensaje; `mision.mjs sesion` abre un espacio efímero por misión y un receptor de resultados, da los enlaces, y los descarta con Enter o una señal (Ctrl+C, SIGTERM, SIGHUP); sin terminal espera una señal (sección 7.2) |
 | Llegan resultados de misiones | **Registrar:** escribe evidencia o feedback y propone el paso en BCDD, sin darlo: `mision.mjs sesion` lo hace con lo que llega al receptor y `mision.mjs registrar <archivo> [carpeta]` con el archivo que la persona descargó (secciones 7.2 y 8.4) |
-| Piden estado o fricción | **Informe:** cobertura, vencidos, resultados y fricción: `cvdd informe [carpeta] [--json]` (abajo) |
+| Piden estado o fricción | **Informe:** cobertura, vencidos, resultados y fricción: `cvdd informe [carpeta] [--json] [--eventos <archivo.json>] [--corridas <carpeta>]` (abajo) |
 
 **Registrar (v0.3).** Escribe en `cvdd/` y nada más; no edita `bcdd/` ni sobrescribe evidencia (sección 8.4). Códigos de salida de
 `mision.mjs registrar`: 0 registrado (imprime qué escribió y la propuesta para BCDD), 1 rechazado o ilegible (`✖ No se registró nada: …`,
 sin escribir nada), 2 uso incorrecto. El archivo no puede pesar más de 65536 bytes.
 
-**Informe (v0.3).** `cvdd informe [carpeta] [--json]` solo lee, y junta en un texto en español (o en datos con `--json`):
+**Informe (v0.3, con la fricción por paso desde v0.4).** `cvdd informe [carpeta] [--json] [--eventos <archivo.json>] [--corridas <carpeta>]` solo lee, y junta en un texto en español (o en datos con `--json`):
 
 - la **cobertura** y los **vencidos** que calcula `cvdd lint` (sección 11.3): `Cobertura: 1 de 5 RN acordadas con pantalla tienen journey; 1 tiene
   motivo en «sin_mision» (RN-01); 3 sin journey ni motivo (RN-03, RN-04, RN-05).` y `Vencidos: J-01 (cambió la regla RN-02).`;
 - los **resultados de cada misión** que hay en `cvdd/aceptaciones/`, `cvdd/feedback/` y `cvdd/no-cumple/` (cuántas aprobadas, con feedback y
   «no cumple»; la última aprobación —por la hora real de su `fecha`, no por el nombre del archivo: `-10` va después de `-9` y de `-2`— y quién la hizo; y si la regla cambió después, `⚠ La última aprobación es anterior al cambio de la regla: hay
   que repetir la misión.`), y los archivos de feedback y de «no cumple» pendientes de atender;
-- la **fricción** que se puede calcular hoy: los resultados cuyo `friccion` no está vacío (el journey superó `tiempo_maximo_s` o
-  `errores_tolerados`). La regla de la sección 10 por paso (más del triple de la referencia) y por abandono (más del 20%) necesita la telemetría y
-  llega con v0.4: el informe lo dice (`Todavía no se calcula (llega con la telemetría de v0.4): …`);
+- la **fricción**: los resultados cuyo `friccion` no está vacío (el journey superó `tiempo_maximo_s` o `errores_tolerados`) y, por paso, la regla de la
+  sección 10 (más del triple de la referencia, o abandono mayor al 20%) con lo que exportó PostHog (`--eventos`) y los tiempos de las corridas en modo test (sección 10.2). Sin
+  eventos el informe dice qué no puede calcular (`Por paso: sin eventos no se calcula el tiempo observado ni el abandono (pasá --eventos <archivo.json> …)`) y muestra la referencia de las corridas;
 - las advertencias y errores del lint, y los archivos de resultado que no se pudieron leer (`No se pudo leer: …`).
 
-Sale con 0 si pudo armar el informe (aunque haya advertencias o errores del lint) y con 1 si no pudo leer el proyecto (`cvdd.yaml` o la fuente de
-reglas); 2 por uso incorrecto. Es `cvdd informe` y no `mision.mjs informe` porque no es solo de las misiones: también resume cobertura y vencidos.
+Sale con 0 si pudo armar el informe (aunque haya advertencias, errores del lint o pasos con fricción) y con 1 si no pudo leer el proyecto (`cvdd.yaml` o la fuente de
+reglas) o el archivo de `--eventos`; 2 por uso incorrecto. Es `cvdd informe` y no `mision.mjs informe` porque no es solo de las misiones: también resume cobertura y vencidos.
 
 ### 11.2 Qué RN llevan misión
 
@@ -1075,7 +1239,8 @@ REQ: toda RN *Acordada* lleva misión o un motivo). Las *A confirmar* y
 - un journey cita una RN o un REQ que no existe en el contrato (o en `reglas.md`);
 - un journey cita una RN *A confirmar* o *Descartada*;
 - un `ancla` no aparece como `data-cvdd-id` en el código;
-- un texto supera el largo o usa jerga;
+- un texto supera el largo o usa jerga (también `novedades`, sección 5.1);
+- una clave de `novedades` no es un número de versión canónico (sin ceros a la izquierda: `02` no vale) ni una fecha, o un texto no es un texto;
 - falta `comprobacion`;
 - el sello no coincide (journey vencido);
 - `datos_origen` es `ejemplo-aprobado` pero el Ejemplo de una RN citada termina en «(a confirmar)» (no lo
@@ -1083,7 +1248,7 @@ REQ: toda RN *Acordada* lleva misión o un motivo). Las *A confirmar* y
 
 Advierte, sin fallar, cuando una RN acordada con pantalla no tiene journey ni motivo (en modo `propia`,
 cualquier RN *Acordada* sin journey ni motivo, porque no hay REQ que diga cuáles tienen pantalla), cuando
-los datos son `propuesto-por-agente`, o cuando el contrato está en `borrador` («no ofrecer misiones al
+los datos son `propuesto-por-agente`, cuando un texto de `novedades` lleva `|`, `·`, un correo o un teléfono, cuando una clave de `novedades` no coincide con ningún cambio de ese journey en los Cambios (el aviso nombra el journey y la clave, nunca el texto), o cuando el contrato está en `borrador` («no ofrecer misiones al
 cliente todavía», Anexo A.1; solo en modo `bcdd`).
 
 Todas las demás reglas valen igual en los dos modos.
@@ -1095,7 +1260,7 @@ Detalles de v0.1:
   la sección 5.1 (dos dígitos o más): `cvdd sellar J-1` es un uso incorrecto (2).
 - **Journeys.** Se leen `cvdd/journeys/<rol>/*.yaml` y `*.yml`; un enlace simbólico roto o en bucle en
   lugar de una carpeta de rol se saltea.
-- **Largo y jerga** (sección 9) se revisan en `titulo`, `dice` y `espera`. Una frase termina en `.`, `!`,
+- **Largo y jerga** (sección 9) se revisan en `titulo`, `dice`, `espera` y cada texto de `novedades`. Una frase termina en `.`, `!`,
   `?` o `…` seguido de espacio o del final: el punto de «$50.000» no corta. «estado» no se revisa porque
   su sentido técnico no se puede detectar.
 - **Anclas.** Se buscan en la carpeta `codigo` de `cvdd.yaml` (sección 4.1) como `data-cvdd-id="x"`,
@@ -1124,7 +1289,7 @@ Cada etapa aporta valor sola. Si el proyecto se detiene en v0.1, igual queda alg
 | **v0.1** | Formato de journey, sello, lint, ejecución en Playwright *(entregada)* | Tests de aceptación que citan el contrato y detectan reglas cambiadas |
 | **v0.2** | Runner de tour y misión sobre Driver.js, `CVDD_MODO` (plugin de Vite y receta genérica), adaptador de siembra, regla de publicación y modo Misión de la skill *(entregada)* | Validación del cliente sobre el sistema real |
 | **v0.3** | Evidencia, feedback y reporte "no cumple" con test en rojo: persona al empezar, receptor de resultados en la sesión o descarga + `mision.mjs registrar`, `registrarResultado`, modos Registrar e Informe de la skill *(entregada)* | Cierra el ciclo con BCDD y ODD |
-| **v0.4** | Modo ayuda en producción, tours de novedades desde Cambios de BCDD, eventos PostHog | Onboarding y medición de fricción |
+| **v0.4** | Modo ayuda en producción (`cvdd.ayuda`, tours completados por usuario), tours de novedades desde Cambios de BCDD, eventos PostHog con consentimiento previo y fricción por paso en `cvdd informe --eventos` *(entregada)* | Onboarding y medición de fricción |
 | **v0.5** | Agente ingenuo: un LLM con navegador intenta la misión solo con el texto simple | Detectar textos o pantallas confusas antes del cliente |
 
 ## 13. Pendiente

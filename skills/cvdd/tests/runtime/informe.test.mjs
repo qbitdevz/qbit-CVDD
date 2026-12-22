@@ -58,7 +58,8 @@ Reportes «no cumple» (para una tarea ODD con un test de Playwright en rojo):
 Fricción: 2 resultados superaron un límite de su journey.
   · J-01 · cvdd/aceptaciones/2026-04-02-J-01.json · tiempo: límite 90 s, real 120 s
   · J-01 · cvdd/feedback/2026-04-03-J-01.md · errores: límite 1, real 3
-  Todavía no se calcula (llega con la telemetría de v0.4): el paso que tarda más del triple de su referencia y el abandono mayor al 20%.
+  Por paso: sin eventos no se calcula el tiempo observado ni el abandono (pasá --eventos <archivo.json> con lo que exportó PostHog, sección 10).
+  Sin tiempos por paso en las corridas en modo test: corré los journeys con Playwright para tener una referencia.
 
 Advertencias:
   · J-01: usa datos propuestos por el agente; pedir ejemplos aprobados en BCDD.
@@ -88,7 +89,9 @@ test('--json: el mismo informe como datos', async () => {
     ['J-01', 'cvdd/aceptaciones/2026-04-02-J-01.json', [{ tipo: 'tiempo', limite: 90, real: 120 }]],
     ['J-01', 'cvdd/feedback/2026-04-03-J-01.md', [{ tipo: 'errores', limite: 1, real: 3 }]],
   ]);
-  assert.equal(i.friccion.porPaso, 'v0.4');
+  // v0.4: por paso, sin eventos ni tiempos de corridas no hay nada que calcular (con ellos: informe-friccion.test.mjs).
+  assert.deepEqual(i.friccion.porPaso, []);
+  assert.equal(i.friccion.eventos, null);
   assert.ok(i.avisos.length >= 4);
 });
 

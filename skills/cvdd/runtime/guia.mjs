@@ -21,16 +21,24 @@ function actual(el) {
 // `exigirValor`: en la misión el cambio solo cuenta si es el `valor` del paso (la comprobación depende de eso); en
 // el tour cualquier cambio sirve y el valor es solo una ayuda.
 // `cierre`: texto de una última pantalla (el tour muestra lo que tenía que verse).
-// → { cancelar }. Llama `alFin({ completo, pasos })` una vez, al terminar o al cerrar la guía.
-export function guiar(journey, { exigirValor, cierre, alError, ahora = Date.now, alFin }) {
+// `intro`: { titulo, texto, boton } una primera pantalla sin ancla (el tour de una novedad dice qué cambió antes de empezar); no es un paso.
+// `alIniciar()` cuando la guía empieza y `alPaso({ indice, ancla, evento, ms })` cada vez que se cumple el evento de un paso (`ms`: lo
+// que tardó, desde que se lo mostró): es lo que usa la telemetría (docs/cvdd.md §10); nunca reciben lo que la persona eligió o escribió.
+// → { cancelar }. Llama `alFin({ completo, pasos, enIntro })` una vez, al terminar o al cerrar la guía (`enIntro`: se cerró en la pantalla
+// inicial, antes de tocar ningún paso).
+export function guiar(journey, { exigirValor, cierre, intro, alError, ahora = Date.now, alIniciar, alPaso, alFin }) {
   const pasos = journey.pasos;
   const marcas = [];
+  const desplazo = intro ? 1 : 0;
   let inicioPaso = ahora();
   let terminado = false;
+  let indiceActual = 0; // índice de Driver de la pantalla que se ve
 
   const marcar = (indice) => {
     if (marcas.some((m) => m.indice === indice)) return;
-    marcas.push({ indice, ancla: pasos[indice].ancla, evento: pasos[indice].evento, ms: ahora() - inicioPaso });
+    const marca = { indice, ancla: pasos[indice].ancla, evento: pasos[indice].evento, ms: ahora() - inicioPaso };
+    marcas.push(marca);
+    alPaso?.(marca);
   };
 
   const pasoDriver = (paso, i) => {
@@ -65,6 +73,9 @@ export function guiar(journey, { exigirValor, cierre, alError, ahora = Date.now,
   };
 
   const steps = pasos.map(pasoDriver);
+  if (intro) {
+    steps.unshift({ popover: { title: intro.titulo, description: escaparHtml(intro.texto), showButtons: ['next', 'close'], nextBtnText: intro.boton ?? TEXTOS.siguiente } });
+  }
   if (cierre) {
     steps.push({ popover: { title: TEXTOS.cierreTitulo, description: escaparHtml(cierre), showButtons: ['next'], doneBtnText: TEXTOS.listo } });
   }
@@ -77,20 +88,26 @@ export function guiar(journey, { exigirValor, cierre, alError, ahora = Date.now,
     nextBtnText: TEXTOS.siguiente,
     doneBtnText: TEXTOS.listo,
     closeBtnLabel: TEXTOS.cerrarGuia,
-    onHighlighted: () => {
+    onHighlighted: (_el, _paso, { index }) => {
       inicioPaso = ahora();
+      indiceActual = index ?? indiceActual;
     },
     onNextClick: (_el, _paso, { driver: d, index }) => {
-      if (index < pasos.length) marcar(index);
+      const i = index - desplazo;
+      if (i >= 0 && i < pasos.length) marcar(i);
       d.moveNext();
     },
-    onDestroyed: (_el, _paso, { reason }) => {
+    onDestroyed: (_el, _paso, { reason, index }) => {
       if (terminado) return;
       terminado = true;
-      alFin({ completo: reason === 'done', pasos: marcas.map(({ indice, ...m }) => m) });
+      // La pantalla en que estaba la persona es la que dice Driver al cerrar (`index`), no la última que terminó de resaltar: si cierra la guía
+      // justo después de «Empezar», el primer paso todavía no terminó de resaltarse y no por eso se cerró la pantalla inicial.
+      const pantalla = index ?? indiceActual;
+      alFin({ completo: reason === 'done', pasos: marcas.map(({ indice, ...m }) => m), ...(intro && pantalla === 0 && marcas.length === 0 ? { enIntro: true } : {}) });
     },
   });
   guia.drive();
+  alIniciar?.();
 
   return { cancelar: () => (guia.isActive() ? guia.destroy() : undefined) };
 }

@@ -56,6 +56,19 @@ test('una corrida que pasa en modo test registra el build y la huella, y habilit
   assert.equal(verificarPublicacion({ dir: corridas, build: 'build-8', journeys: bundle.journeys })[0].ok, false, 'otro build: no vale');
 });
 
+test('v0.4: una corrida real deja el tiempo de cada paso del journey (en orden, con su ancla) para la referencia de fricción', async () => {
+  const dir = copiarEjemplo({ ejecutable: true });
+  const corridas = join(carpetaTemporal(), 'c');
+  const r = await correrPlaywright(dir, { CVDD_BUILD: 'build-7', CVDD_CORRIDAS: corridas });
+  assert.equal(r.codigo, 0, r.salida);
+  const corrida = leerCorrida(corridas, 'J-01');
+  assert.deepEqual(corrida.pasos.map((p) => p.ancla), ['btn-nuevo-pedido', 'sel-comprador', 'sel-producto', 'btn-enviar-pedido']);
+  assert.ok(corrida.pasos.every((p) => Number.isInteger(p.ms) && p.ms >= 0 && p.ms < 30_000), JSON.stringify(corrida.pasos));
+  // Se sigue ofreciendo igual: el campo nuevo no toca la regla de publicación.
+  const { bundle } = construirBundle(dir, { modo: 'validacion', build: 'build-7', entorno: 'staging' });
+  assert.deepEqual(verificarPublicacion({ dir: corridas, build: 'build-7', journeys: bundle.journeys }), [{ id: 'J-01', ok: true }]);
+});
+
 test('con RN-02 rota el journey falla en modo test y la misión no se ofrece', async () => {
   const dir = copiarEjemplo({ ejecutable: true });
   reemplazar(dir, 'app/app.js', 'return total > creditoDisponible;', 'return false;');
