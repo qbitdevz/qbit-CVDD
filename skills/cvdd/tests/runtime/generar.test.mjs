@@ -116,12 +116,12 @@ test('generar: ayuda y off no miran --para: también con nombres de producción'
 
 test('generar: entornos_validacion de cvdd.yaml reemplaza la lista; con producción o mal escrita, sale con 1', () => {
   const raiz = copiarEjemplo();
-  reemplazar(raiz, 'cvdd/cvdd.yaml', 'roles:', 'entornos_validacion: [uat, Pre-Prod]\nroles:');
+  reemplazar(raiz, 'cvdd/cvdd.yaml', 'roles:', 'entornos_validacion: [uat, PreProd]\nroles:');
   assert.equal(correr(['--modo', 'validacion', '--para', ' UAT ', raiz]).status, 0);
-  assert.equal(correr(['--modo', 'validacion', '--para', 'pre-prod', raiz]).status, 0);
+  assert.equal(correr(['--modo', 'validacion', '--para', 'preprod', raiz]).status, 0);
   const viejo = correr(['--modo', 'validacion', '--para', 'staging', raiz]);
   assert.equal(viejo.status, 1);
-  assert.match(viejo.stderr, /--para «staging» no es un entorno donde se permita validacion \(se permite: uat, pre-prod\)/);
+  assert.match(viejo.stderr, /--para «staging» no es un entorno donde se permita validacion \(se permite: uat, preprod\)/);
   for (const valor of ['[staging, prod]', 'staging', '[]']) {
     const dir = copiarEjemplo();
     reemplazar(dir, 'cvdd/cvdd.yaml', 'roles:', `entornos_validacion: ${valor}\nroles:`);

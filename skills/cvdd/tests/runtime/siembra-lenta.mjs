@@ -4,6 +4,8 @@
 //   CREAR <id>               devolvió el espacio
 //   DESCARTANDO <id> / DESCARTAR <id>
 // CVDD_SIEMBRA_MS: cuánto tarda `crear` (600); CVDD_DESCARTE_MS: cuánto tarda `descartar` (0).
+// CVDD_SIEMBRA_COLGAR=<journey>: el `crear` de ese journey no vuelve nunca (como un backend colgado) y deja un
+// temporizador vivo, igual que un socket abierto: solo una señal lo saca del paso.
 import { appendFileSync } from 'node:fs';
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -14,6 +16,10 @@ export function crearAdaptador({ env = process.env } = {}) {
   return {
     async crear(journey) {
       log(`CREANDO ${journey.id}`);
+      if (env.CVDD_SIEMBRA_COLGAR === journey.id) {
+        setInterval(() => {}, 1 << 30);
+        return new Promise(() => {});
+      }
       await dormir(Number(env.CVDD_SIEMBRA_MS ?? 600));
       const id = `${journey.id}-${++n}`;
       log(`CREAR ${id}`);

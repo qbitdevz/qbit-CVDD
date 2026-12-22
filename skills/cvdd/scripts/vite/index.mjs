@@ -7,7 +7,7 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { construirBundle } from '../bundle/bundle.mjs';
-import { idBuild } from '../bundle/build-id.mjs';
+import { idBuild, validarIdBuild } from '../bundle/build-id.mjs';
 import { exigirBuild, leerModo, MODOS_CVDD, verificarBuild } from '../bundle/modo.mjs';
 
 export { leerModo, MODOS_CVDD };
@@ -59,7 +59,7 @@ export function cvdd({ raiz = process.cwd(), modo, build, entorno, esProduccion 
         ...(efectivo === 'validacion' ? { produccion: esProduccion({ mode, command }) } : {}),
       });
       if (efectivo !== 'off') {
-        const r = construirBundle(raiz, { modo: efectivo, build: efectivo === 'validacion' ? exigirBuild(build ?? idBuild({ raiz, env })) : null });
+        const r = construirBundle(raiz, { modo: efectivo, build: efectivo === 'validacion' ? exigirBuild(build != null ? validarIdBuild(build, 'opción build') : idBuild({ raiz, env })) : null });
         if (!r.ok) throw new Error(`CVDD: los journeys no son válidos, no se generó nada:\n${r.problemas.map((p) => `  · ${p}`).join('\n')}`);
         bundle = r.bundle;
         if (bundle.journeys.length === 0) {

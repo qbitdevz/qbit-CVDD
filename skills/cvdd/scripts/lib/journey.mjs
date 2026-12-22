@@ -86,17 +86,27 @@ function leerFuente(data, p) {
   return ok ? { tipo, ruta: (tipo === 'bcdd' ? f.contrato : f.reglas).trim() } : null;
 }
 
-// `entornos_validacion` de cvdd.yaml (docs/cvdd.md §7.3): para qué entornos se puede compilar `validacion`. Compara sin
-// mayúsculas ni espacios; una lista vacía, algo que no sea una lista de nombres o un nombre de producción no valen.
-// → { lista } (normalizada; null si no está declarada) o { problema }.
+// Nombres de producción (docs/cvdd.md §7.3): la única definición de qué parece producción, para `entornos_validacion` de
+// cvdd.yaml y para el build (modo.mjs). Un nombre «parece producción» si alguna de sus palabras (separadas por todo lo
+// que no sea letra o número: `production-eu`, `prod_us`, `live.eu`) es una de estas, sin importar mayúsculas ni
+// tildes: `producción` en NFC o NFD (con la tilde suelta) es la misma palabra.
 export const NOMBRES_PRODUCCION = ['prod', 'production', 'produccion', 'producción', 'prd', 'live'];
+// Minúsculas y sin tildes (NFD sin marcas combinantes), para comparar.
+export const normalizarNombreEntorno = (nombre) => String(nombre).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const RE_PRODUCCION = new RegExp(`(^|[^a-z0-9])(${[...new Set(NOMBRES_PRODUCCION.map(normalizarNombreEntorno))].join('|')})($|[^a-z0-9])`);
+export const pareceProduccion = (nombre) => RE_PRODUCCION.test(normalizarNombreEntorno(nombre));
+
+// `entornos_validacion` de cvdd.yaml (docs/cvdd.md §7.3): para qué entornos se puede compilar `validacion`. Compara sin
+// mayúsculas ni espacios (y NFC/NFD da igual); una lista vacía, algo que no sea una lista de nombres o un nombre que
+// parece producción (`pareceProduccion`) no valen.
+// → { lista } (normalizada; null si no está declarada) o { problema }.
 export function leerEntornosValidacion(valor) {
   if (valor === undefined || valor === null) return { lista: null };
   if (!Array.isArray(valor) || valor.length === 0 || !valor.every(esTexto)) {
     return { problema: '«entornos_validacion» tiene que ser una lista de nombres de entorno (por ejemplo [staging, uat]).' };
   }
-  const lista = [...new Set(valor.map((v) => v.trim().toLowerCase()))];
-  const prod = lista.find((n) => NOMBRES_PRODUCCION.includes(n));
+  const lista = [...new Set(valor.map((v) => v.trim().normalize('NFC').toLowerCase()))];
+  const prod = lista.find(pareceProduccion);
   if (prod) return { problema: `«entornos_validacion» no puede incluir producción («${prod}»): validacion nunca se compila para producción.` };
   return { lista };
 }

@@ -1,13 +1,14 @@
 // `CVDD_MODO` y sus reglas de build (docs/cvdd.md §7.3), compartidas por el plugin de Vite y por la receta genérica
 // (generar.mjs) para webpack, Next o esbuild: una sola definición de qué se permite y dónde.
-import { cargarConfig, leerEntornosValidacion } from '../lib/journey.mjs';
+import { cargarConfig, leerEntornosValidacion, pareceProduccion } from '../lib/journey.mjs';
 import { verificarNoProduccion } from '../playwright/siembra.mjs';
 
 export const MODOS_CVDD = ['off', 'ayuda', 'validacion'];
 // Para qué entornos se puede compilar `validacion` si cvdd.yaml no dice otra cosa (`entornos_validacion`).
 export const ENTORNOS_VALIDACION = ['staging', 'development', 'test', 'qa', 'preview'];
-// Nombres que parecen producción: solo cambian el mensaje (lo que no está en la lista se rechaza igual).
-const PARECE_PRODUCCION = /(^|[^a-z0-9])(prod|production|produccion|producción|prd|live)($|[^a-z0-9])/;
+// Qué nombres parecen producción lo decide `pareceProduccion` (lib/journey.mjs), la misma regla que valida
+// `entornos_validacion`: acá solo cambia el mensaje (lo que no está en la lista se rechaza igual).
+export { pareceProduccion };
 
 // `opcion` (la de la herramienta) manda sobre la variable de entorno. Sin ninguna: off.
 export function leerModo(env, opcion) {
@@ -62,8 +63,8 @@ export function verificarBuild(opciones) {
       + `Se permite: ${lista}. No se generó nada.`,
     );
   }
-  const permitido = permitidos.includes(nombre.toLowerCase());
-  if (opciones.produccion === true || (!permitido && PARECE_PRODUCCION.test(nombre.toLowerCase()))) {
+  const permitido = permitidos.includes(nombre.normalize('NFC').toLowerCase());
+  if (opciones.produccion === true || (!permitido && pareceProduccion(nombre))) {
     throw new Error(
       `CVDD_MODO=validacion no se puede compilar para producción (${etiqueta} «${nombre}»): las misiones son para staging. `
       + 'Usá CVDD_MODO=ayuda (o off) para producción, o compilá para staging (con Vite: «vite build --mode staging»). No se generó nada.',

@@ -159,6 +159,27 @@ test('D1: con --dist, si cambian los datos o la ruta del journey después del bu
   assert.deepEqual(llamadas, [], 'crear nunca se llamó');
 });
 
+// Cualquier cambio de lo que se prueba o se siembra cambia la huella del journey: con --dist no se ofrece y no se crea nada.
+for (const [que, de, a] of [
+  ['el valor de un paso', 'valor: "Almacén Sur"', 'valor: "Otro comprador"'],
+  ['un dato anidado (datos.comprador.credito_disponible)', 'credito_disponible: 50000', 'credito_disponible: 90000'],
+]) {
+  test(`D1: con --dist, cambiar ${que} después del build no se ofrece y la sesión no crea nada`, async () => {
+    const { raiz, env, demo } = await montar();
+    reemplazar(raiz, 'cvdd/journeys/vendedor/J-01.yaml', de, a);
+    const p = await prepararMisiones({ raiz, env, dist: demo.salida });
+    assert.equal(p.ok, false);
+    assert.deepEqual(p.misiones.map((m) => [m.id, m.ok, m.motivo]), [['J-01', false, MOTIVO_CAMBIO_DIST]]);
+    const llamadas = [];
+    const cargar = async () => ({ async crear(j) { llamadas.push(['crear', j.id]); return { id: 'x', acceso: demo.url }; }, async descartar(id) { llamadas.push(['descartar', id]); } });
+    await assert.rejects(abrirSesion({ raiz, env, dist: demo.salida, cargar }), (e) => {
+      assert.equal(e.message, `no hay ninguna misión para ofrecer:\n  · ${MOTIVO_CAMBIO_DIST}`);
+      return true;
+    });
+    assert.deepEqual(llamadas, [], 'crear nunca se llamó');
+  });
+}
+
 test('D1: con --dist y el journey intacto, la misión se ofrece y siembra los datos del build probado', async () => {
   const { raiz, env, demo } = await montar();
   const sesion = await abrirSesion({ raiz, env, dist: demo.salida });

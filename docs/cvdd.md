@@ -183,9 +183,12 @@ telemetria:
   `CVDD_URL_PRODUCCION` (separadas por coma o espacio). Ver la sección 7.2.
 - `entornos_validacion` es una lista de nombres de entorno para los que se puede compilar `CVDD_MODO=validacion`
   (sección 7.3). Sin ella valen `staging`, `development`, `test`, `qa` y `preview`; con ella, solo los que ella
-  nombra. Se compara sin mayúsculas ni espacios. Una lista vacía, que no sea una lista de nombres o que incluya un
-  nombre de producción (`prod`, `production`, `produccion`, `producción`, `prd`, `live`) es un error de `cvdd lint` y
-  hace fallar el build. Un nombre como `pre-prod` sí se puede declarar.
+  nombra. Se compara sin mayúsculas ni espacios, y `producción` en NFC o NFD (con la tilde suelta) es la misma
+  palabra. Una lista vacía, que no sea una lista de nombres o que incluya un nombre que parece producción es un
+  error de `cvdd lint` y hace fallar el build. Parece producción un nombre con alguna de las palabras `prod`,
+  `production`, `produccion`, `producción`, `prd` o `live` (separadas por todo lo que no sea letra o número):
+  `production-eu`, `prod-eu`, `live-eu`, `prod_us`, `PRODUCTION_EU` y también `pre-prod`. Es la misma regla que usa
+  el build (sección 7.3). Un entorno de pruebas se declara con un nombre que no la cumple (`uat`, `preprod`).
 
 ### 4.2 Fuente de reglas
 
@@ -503,7 +506,9 @@ Cómo se comprueba (v0.2):
   sin confirmar termina en `+sucio`. Un build `+sucio` o sin id no se ofrece nunca. Un `CVDD_BUILD` que no es un
   id válido (letras, números y `. _ + -`, hasta 64 caracteres) o un `--build` inválido es un error de una línea
   y sale con 1 en `mision.mjs` y en `generar.mjs`; el build de `validacion` sin id (ni `CVDD_BUILD` ni un
-  repositorio git con un commit) no se compila.
+  repositorio git con un commit) no se compila. La opción `build` del plugin de Vite pasa por la misma validación
+  (`opción build «a b» no es un id de build válido (…)`: también un texto vacío o de espacios) y corta el build
+  antes de generar nada.
 - Las corridas no ensucian el build: la carpeta de las corridas (`test-results/cvdd`, `CVDD_CORRIDAS` o
   `--corridas`) no cuenta como cambios sin confirmar al calcular `+sucio`. Cualquier otro archivo sin confirmar,
   sí. Por eso la carpeta por defecto sigue en `test-results/cvdd` (fuera del control de versiones) y no hace
@@ -592,8 +597,26 @@ La sesión descarta los espacios al terminar, y termina así:
   (cerrar la terminal). Sale con 0.
 - Las señales se atienden desde antes de crear el primer espacio. Una señal a mitad de la siembra descarta los
   espacios ya creados y el que estaba en curso en cuanto vuelve, no entrega ningún enlace y sale con 1
-  (`Interrumpido (SIGINT) antes de entregar los enlaces: se descartaron 2 espacios de prueba.`).
-- Una segunda señal mientras se descarta no corta el descarte: se avisa y se sigue.
+  (`Interrumpido (SIGINT) antes de entregar los enlaces: se descartaron 2 espacios de prueba.`). La primera señal
+  mientras se siembra avisa qué va a pasar: `Recibí SIGINT: la siembra se detiene en cuanto termine la creación en
+  curso y se descartan los espacios ya creados. Si esa creación no termina, mandá otra señal (Ctrl+C) para dejar de
+  esperar.`
+- Si el `crear` del adaptador no vuelve (un backend colgado), una **segunda señal** deja de esperarlo: descarta
+  los espacios ya creados, sale con 1 y dice qué quedó sin confirmar: `Se dejó de esperar (SIGINT): se descartó 1
+  espacio de prueba, pero la creación de la misión J-02 estaba en curso y no se pudo confirmar: puede haber quedado
+  un espacio de prueba sin descartar. Revisalo y borralo a mano en el entorno de pruebas.` Ese espacio nunca
+  devolvió su id, así que CVDD no lo puede descartar: hay que revisarlo a mano.
+- Una señal mientras se descarta de verdad no corta el descarte: se avisa (`Ya se están descartando los espacios de
+  prueba: esperá a que termine.`) y se sigue.
+- La sesión tiene un **tiempo máximo**: 4 horas por defecto, o el de `--max-horas H` o de la variable
+  `CVDD_SESION_MAX_H` (un número mayor que 0 y hasta 596, con decimales si hace falta: `--max-horas 0.5`; la
+  opción manda sobre la variable). Al vencer descarta todos los espacios, dice por qué (`Pasó el tiempo máximo de
+  la sesión (4 h): se descartan los espacios de prueba.`) y sale con 0. Un valor inválido es un error de uso (sale
+  con 2 antes de crear nada) y `--max-horas` no existe en `preparar`. La sesión avisa el plazo al imprimir los
+  enlaces.
+- Si la salida estándar se cierra (quien la leía se fue: EPIPE), la sesión no puede entregar los enlaces: descarta
+  todos los espacios, lo dice por la salida de error (`La salida estándar se cerró antes de terminar la sesión: …`)
+  y sale con 1, sin traza.
 - Si la entrada no es una terminal (CI, `< /dev/null`, un pipe), cerrarla (EOF) **no** termina la sesión: los
   enlaces siguen vivos hasta que llegue una señal o se escriba algo. Solo en una terminal, Ctrl+D también termina.
   La sesión lo avisa al imprimir los enlaces.
@@ -611,9 +634,10 @@ quede fuera del bundle:
 
 `validacion` se compila solo cuando el nombre del entorno del build (el `mode` de Vite, o `--para` en la receta
 genérica) está en la lista, sin importar mayúsculas ni espacios. No hay una lista de nombres de producción que se
-pueda olvidar: `prod`, `Production`, `produccion`, `prd`, `live`, `production-eu`, un nombre vacío o uno
-desconocido (`beta`) se rechazan igual; si es un entorno de pruebas, se agrega a `entornos_validacion`. Es la
-misma regla (`scripts/bundle/modo.mjs`) para el plugin de Vite y para la receta genérica. `ayuda` y `off` no miran
+pueda olvidar: `prod`, `Production`, `produccion`, `prd`, `live`, `production-eu`, `prod-eu`, `live-eu`, `prod_us`,
+`PRODUCTION_EU`, `producción` (NFC o NFD), un nombre vacío o uno desconocido (`beta`) se rechazan igual; si es un entorno de pruebas, se agrega a `entornos_validacion`. Es la
+misma regla (`scripts/bundle/modo.mjs`) para el plugin de Vite y para la receta genérica, y la misma definición de
+«parece producción» (`pareceProduccion`, `scripts/lib/journey.mjs`) que valida `entornos_validacion`. `ayuda` y `off` no miran
 el nombre. Un build de `validacion` además necesita el id del build (`CVDD_BUILD` o el commit de git, sección 7.1).
 
 El código de CVDD se carga con importación dinámica detrás de esa constante. Con `CVDD_MODO=off` la

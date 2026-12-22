@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cvdd, MODOS_CVDD, leerModo } from '../../scripts/vite/index.mjs';
+import { leerEntornosValidacion, pareceProduccion } from '../../scripts/lib/journey.mjs';
 import { compilar, escribir, jsEmitido, limpiar, proyectoMinimo, reemplazar } from './helpers.mjs';
 
 afterEach(limpiar);
@@ -126,7 +127,7 @@ test('D3: validacion solo compila para un entorno de la lista (staging, developm
 });
 
 test('D3: prod, produccion, Production, prd, live, production-eu y cualquier nombre que no está en la lista se rechazan antes de emitir nada', async () => {
-  for (const mode of ['prod', 'produccion', 'producción', 'Production', 'PRD', 'live', 'production-eu', 'pre-prod']) {
+  for (const mode of ['prod', 'produccion', 'producción', 'Production', 'PRD', 'live', 'production-eu', 'pre-prod', 'prod-eu', 'live-eu', 'prod_us', 'PRODUCTION_EU', 'produccio\u0301n']) {
     const dir = proyectoMinimo();
     await assert.rejects(
       compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode, centinela: true }),
@@ -192,14 +193,14 @@ test('ayuda y off compilan en cualquier mode, también con nombres de producció
 
 test('entornos_validacion de cvdd.yaml reemplaza la lista: un entorno propio compila y staging deja de valer', async () => {
   const dir = proyectoMinimo();
-  reemplazar(dir, 'cvdd/cvdd.yaml', 'roles:', 'entornos_validacion: [UAT,  pre-prod ]\nroles:');
-  for (const mode of ['uat', ' UAT', 'pre-prod']) {
+  reemplazar(dir, 'cvdd/cvdd.yaml', 'roles:', 'entornos_validacion: [UAT,  preprod ]\nroles:');
+  for (const mode of ['uat', ' UAT', 'preprod']) {
     const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode: mode.trim() });
     assert.equal(existsSync(join(salida, 'cvdd', 'misiones.json')), true, mode);
   }
   await assert.rejects(
     compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode: 'staging', centinela: true }),
-    /mode «staging» no es un entorno donde se permita validacion \(se permite: uat, pre-prod\)/,
+    /mode «staging» no es un entorno donde se permita validacion \(se permite: uat, preprod\)/,
   );
 });
 
@@ -225,6 +226,70 @@ test('entornos_validacion no puede incluir producción ni ser otra cosa que una 
     );
     intacta(dir);
   }
+});
+
+// A1: la lista de cvdd.yaml usa la misma regla de nombres de producción que el build (journey.mjs, una sola definición).
+const NOMBRES_DE_PRODUCCION = ['production-eu', 'prod-eu', 'live-eu', 'prod_us', 'PRODUCTION_EU', 'produccio\u0301n', 'producci\u00f3n', ' Prod-EU ', 'PRD.us'];
+
+test('A1: entornos_validacion rechaza todo nombre que parece producción, sin importar mayúsculas ni NFC/NFD, y el build no toca la salida', async () => {
+  for (const valor of NOMBRES_DE_PRODUCCION) {
+    for (const lista of [`[${JSON.stringify(valor)}]`, `[staging, ${JSON.stringify(valor)}]`]) {
+      const dir = proyectoMinimo();
+      reemplazar(dir, 'cvdd/cvdd.yaml', 'roles:', `entornos_validacion: ${lista}\nroles:`);
+      await assert.rejects(
+        compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode: 'staging', centinela: true }),
+        (e) => {
+          assert.match(e.message, /cvdd\.yaml: «entornos_validacion» no puede incluir producción \(«/);
+          assert.ok(e.message.includes(`(«${valor.trim().normalize('NFC').toLowerCase()}»)`), e.message);
+          assert.match(e.message, /No se generó nada\./);
+          return true;
+        },
+        lista,
+      );
+      intacta(dir);
+    }
+  }
+});
+
+test('A1: entornos_validacion sigue aceptando nombres de pruebas que no contienen un nombre de producción como palabra', async () => {
+  const dir = proyectoMinimo();
+  reemplazar(dir, 'cvdd/cvdd.yaml', 'roles:', 'entornos_validacion: [uat-eu, preprod, producto, Qa_2]\nroles:');
+  for (const mode of ['uat-eu', 'preprod', 'producto', 'qa_2']) {
+    const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode });
+    assert.equal(existsSync(join(salida, 'cvdd', 'misiones.json')), true, mode);
+  }
+});
+
+test('A1: una sola regla de nombres de producción: la de la lista de cvdd.yaml y la del build dicen lo mismo', () => {
+  for (const valor of NOMBRES_DE_PRODUCCION) {
+    assert.equal(pareceProduccion(valor), true, valor);
+    assert.match(leerEntornosValidacion([valor]).problema, /no puede incluir producción/, valor);
+  }
+  for (const valor of ['staging', 'uat', 'preprod', 'producto', 'product-1', 'alive', 'lived', 'qa']) {
+    assert.equal(pareceProduccion(valor), false, valor);
+    assert.deepEqual(leerEntornosValidacion([valor]), { lista: [valor] }, valor);
+  }
+  // NFC y NFD de la misma palabra son el mismo nombre.
+  assert.deepEqual(leerEntornosValidacion(['Caf\u00e9', 'cafe\u0301']).lista, ['caf\u00e9']);
+});
+
+test('A2: la opción build del plugin pasa por la misma validación que CVDD_BUILD y --build, antes de emitir nada', async () => {
+  for (const build of ['a b', '   ', 'a/b', 'x'.repeat(65), '']) {
+    const dir = proyectoMinimo();
+    await assert.rejects(
+      compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', build, env: BUILD })], mode: 'staging', centinela: true }),
+      (e) => {
+        assert.equal(e.message, `opción build «${build}» no es un id de build válido (letras, números y . _ + -, hasta 64 caracteres)`);
+        return true;
+      },
+      JSON.stringify(build),
+    );
+    intacta(dir);
+  }
+  // Un id válido manda sobre CVDD_BUILD y queda en el build.
+  const dir = proyectoMinimo();
+  const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', build: 'opcion-1.0+x', env: BUILD })], mode: 'staging' });
+  assert.equal(JSON.parse(readFileSync(join(salida, 'cvdd', 'misiones.json'), 'utf8')).build, 'opcion-1.0+x');
 });
 
 test('la URL del entorno de misión no puede ser la de producción (misma guarda que la siembra)', async () => {

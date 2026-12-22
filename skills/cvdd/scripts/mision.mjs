@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // Modo Misión de la skill CVDD (docs/cvdd.md §11.1): «prepara el entorno, la lista de misiones y el mensaje».
 //   mision.mjs preparar [carpeta] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
-//   mision.mjs sesion   [carpeta] [--journey J-NN]... [las mismas opciones]
+//   mision.mjs sesion   [carpeta] [--journey J-NN]... [--max-horas H] [las mismas opciones]
 // `preparar` no cambia nada: corre el lint, comprueba el entorno (nunca producción, §7.2) y la regla de publicación
 // (§7.1: solo se ofrece la misión cuyo journey pasó en modo `test` sobre el mismo build, y mientras el contrato BCDD
 // no esté en `borrador`) y arma el mensaje.
 // `sesion` además crea un espacio efímero por misión con el adaptador de siembra del proyecto (con la guarda de
 // producción), imprime los enlaces para el cliente y los descarta cuando termina la sesión: al apretar Enter, o con
-// SIGINT (Ctrl+C), SIGTERM o SIGHUP en cualquier momento, también mientras se siembra (ahí sale con 1). Si la entrada
-// no es una terminal (CI, `< /dev/null`), cerrarla no termina la sesión: se espera una señal.
+// SIGINT (Ctrl+C), SIGTERM o SIGHUP en cualquier momento, también mientras se siembra (ahí sale con 1: la primera señal
+// espera a que termine la creación en curso; una segunda deja de esperar, descarta lo ya creado y avisa de la creación
+// que no se pudo confirmar). Si la entrada no es una terminal (CI, `< /dev/null`), cerrarla no termina la sesión: se
+// espera una señal. La sesión tiene un tiempo máximo (4 h; `--max-horas` o CVDD_SESION_MAX_H): al vencer descarta todo
+// y sale con 0. Si la salida estándar se cierra (EPIPE) también descarta todo y sale con 1, sin traza.
 // Sale con 0 si todo bien, 1 si no hay nada que ofrecer o algo falló, 2 por uso incorrecto. Sin dependencias.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -134,15 +137,35 @@ export function formatearPreparacion(p, enlaces) {
 // crearon se descartan antes de lanzar el error.
 // `signal` (AbortSignal): si se aborta mientras se siembra, se descartan los espacios ya creados y el que estaba en
 // curso en cuanto vuelva, y se lanza SesionInterrumpida (con `descartados`); no se entrega ningún enlace.
+// `abandonar` (AbortSignal): si se aborta mientras una creación sigue en curso, se deja de esperar esa creación (un
+// `crear` colgado no se puede cancelar), se descartan los espacios ya creados y se lanza SesionInterrumpida con
+// `sinConfirmar` (el id de la misión cuya creación no volvió): ese espacio, si llegó a existir, no se puede descartar.
+// `alDescartar` (función): se llama justo antes de empezar a descartar lo creado, cuando la siembra falla o se corta.
 export class SesionInterrumpida extends Error {
-  constructor(descartados = 0) {
+  constructor(descartados = 0, sinConfirmar = null) {
     super('la sesión se interrumpió antes de entregar los enlaces');
     this.name = 'SesionInterrumpida';
     this.descartados = descartados;
+    this.sinConfirmar = sinConfirmar;
   }
 }
 
-export async function abrirSesion({ raiz, env = process.env, ids, cargar = cargarAdaptador, signal, ...opciones } = {}) {
+const ABANDONADA = Symbol('abandonada');
+// La promesa de una creación, o ABANDONADA si se aborta `abandonar` antes de que vuelva. Un fallo tardío de lo
+// abandonado no es una excepción sin atender.
+function hastaAbandono(promesa, abandonar) {
+  const p = Promise.resolve(promesa);
+  p.catch(() => {});
+  if (!abandonar) return p;
+  if (abandonar.aborted) return Promise.resolve(ABANDONADA);
+  return new Promise((ok, no) => {
+    const abandono = () => ok(ABANDONADA);
+    abandonar.addEventListener('abort', abandono, { once: true });
+    p.then(ok, no).finally(() => abandonar.removeEventListener('abort', abandono));
+  });
+}
+
+export async function abrirSesion({ raiz, env = process.env, ids, cargar = cargarAdaptador, signal, abandonar, alDescartar, ...opciones } = {}) {
   const preparacion = await prepararMisiones({ raiz, env, ...opciones });
   const ofrecidas = preparacion.misiones.filter((m) => m.ok);
   if (!ofrecidas.length) {
@@ -183,7 +206,8 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
     for (const m of elegidas) {
       if (signal?.aborted) throw new SesionInterrumpida();
       const journey = journeys.get(m.id);
-      const espacio = await adaptador.crear(journey);
+      const espacio = await hastaAbandono(adaptador.crear(journey), abandonar);
+      if (espacio === ABANDONADA) throw new SesionInterrumpida(0, m.id);
       creados.push(espacio.id);
       accesoAbsoluto(espacio.acceso);
       verificarNoProduccion(espacio.acceso, { produccion: config.produccion, env });
@@ -194,6 +218,7 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
     // Una señal que llegó con el último espacio en curso: también se descarta.
     if (signal?.aborted) throw new SesionInterrumpida();
   } catch (e) {
+    alDescartar?.();
     const { descartados, errores } = await descartar();
     for (const x of errores) console.warn(`CVDD: ${x}`);
     if (e instanceof SesionInterrumpida) e.descartados = descartados;
@@ -206,14 +231,40 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
 const SENALES = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const USO = `Uso:
   mision.mjs preparar [carpeta] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
-  mision.mjs sesion [carpeta] [--journey J-NN]... [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
+  mision.mjs sesion [carpeta] [--journey J-NN]... [--max-horas H] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
+  --max-horas H: tiempo máximo de la sesión, en horas (4 si no se dice; también CVDD_SESION_MAX_H). Puede llevar decimales.
 `;
+
+// Tope de `--max-horas`: un temporizador de Node no pasa de 2^31-1 ms (596 h); más allá se dispararía enseguida.
+const MAX_HORAS_TOPE = Math.floor((2 ** 31 - 1) / 3_600_000);
+export const MAX_HORAS_PREDETERMINADO = 4;
+
+// Tiempo máximo de la sesión, en horas: la opción `--max-horas`, si no CVDD_SESION_MAX_H, si no 4. Un número decimal
+// simple mayor que 0 y hasta 596; si no sirve lanza un error de una línea (uso incorrecto).
+export function maxHorasSesion({ opcion, env = process.env } = {}) {
+  const dado = opcion !== undefined ? { valor: opcion, origen: '--max-horas' } : env.CVDD_SESION_MAX_H?.trim() ? { valor: env.CVDD_SESION_MAX_H, origen: 'CVDD_SESION_MAX_H' } : null;
+  if (!dado) return MAX_HORAS_PREDETERMINADO;
+  const texto = String(dado.valor).trim();
+  const horas = /^(\d+\.?\d*|\.\d+)$/.test(texto) ? Number(texto) : NaN;
+  if (!(horas > 0 && horas <= MAX_HORAS_TOPE)) {
+    throw new Error(`${dado.origen} «${dado.valor}» no es válido: tiene que ser un número de horas mayor que 0 y hasta ${MAX_HORAS_TOPE} (puede llevar decimales, por ejemplo 0.5).`);
+  }
+  return horas;
+}
+
+// Estado del proceso CLI: la salida estándar se cerró (EPIPE), o hay que salir sin esperar a nada más.
+let salidaRota = false;
+let forzarSalida = false;
+let alRomperSalida = () => {};
+
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+const descartaron = (n) => `se ${n === 1 ? 'descartó' : 'descartaron'} ${plural(n, 'espacio', 'espacios')} de prueba`;
 
 function leerArgumentos(args) {
   const opciones = {};
   const ids = [];
   const posicionales = [];
-  const conValor = { '--entorno': 'entorno', '--build': 'build', '--dist': 'dist', '--corridas': 'corridas', '--journey': null };
+  const conValor = { '--entorno': 'entorno', '--build': 'build', '--dist': 'dist', '--corridas': 'corridas', '--max-horas': 'maxHoras', '--journey': null };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a.startsWith('--')) {
@@ -241,13 +292,14 @@ async function principal(argv) {
   }
   if (cmd !== 'preparar' && cmd !== 'sesion') return uso(cmd === undefined ? '' : `Comando desconocido: «${cmd}».`);
   const a = leerArgumentos(resto);
-  if (!a || (cmd === 'preparar' && a.ids.length)) return uso();
+  if (!a || (cmd === 'preparar' && (a.ids.length || a.opciones.maxHoras !== undefined))) return uso();
   const raiz = resolve(a.carpeta ?? process.cwd());
   if (!existsSync(raiz) || !statSync(raiz).isDirectory()) return uso(`No existe la carpeta ${a.carpeta}.`);
 
+  const { maxHoras: maxHorasDada, ...opciones } = a.opciones;
   if (cmd === 'preparar') {
     try {
-      const p = await prepararMisiones({ raiz, ...a.opciones });
+      const p = await prepararMisiones({ raiz, ...opciones });
       process.stdout.write(formatearPreparacion(p));
       return p.ok ? 0 : 1;
     } catch (e) {
@@ -256,51 +308,104 @@ async function principal(argv) {
     }
   }
 
-  // Las señales se atienden desde antes de crear el primer espacio, y siguen atendidas hasta salir: una segunda señal
-  // mientras se descarta no corta el descarte.
+  let maxHoras;
+  try {
+    maxHoras = maxHorasSesion({ opcion: maxHorasDada });
+  } catch (e) {
+    return uso(e.message);
+  }
+
+  // Las señales se atienden desde antes de crear el primer espacio, y siguen atendidas hasta salir. Fases:
+  //   sembrando   · la primera señal pide parar: se espera a que termine la creación en curso (se avisa) y se descarta;
+  //                 una segunda deja de esperar esa creación (`crear` puede estar colgado), descarta lo ya creado y sale.
+  //   sesion      · enlaces entregados; la señal termina la sesión.
+  //   descartando · una señal más no corta el descarte (se avisa: «Ya se están descartando…»).
+  let fase = 'sembrando';
   const control = new AbortController();
+  alRomperSalida = () => control.abort();
+  const abandono = new AbortController();
   let recibida = null;
+  let segunda = null;
   for (const senal of SENALES) {
     process.on(senal, () => {
-      if (recibida) {
+      if (fase === 'descartando' || (fase === 'sesion' && recibida)) {
         process.stderr.write('Ya se están descartando los espacios de prueba: esperá a que termine.\n');
-        return;
+      } else if (!recibida) {
+        recibida = senal;
+        control.abort();
+        if (fase === 'sembrando') process.stderr.write(`Recibí ${senal}: la siembra se detiene en cuanto termine la creación en curso y se descartan los espacios ya creados. Si esa creación no termina, mandá otra señal (Ctrl+C) para dejar de esperar.\n`);
+      } else if (!segunda) {
+        segunda = senal;
+        abandono.abort();
       }
-      recibida = senal;
-      control.abort();
     });
   }
 
   let sesion;
   try {
-    sesion = await abrirSesion({ raiz, ids: a.ids, signal: control.signal, ...a.opciones });
+    sesion = await abrirSesion({ raiz, ids: a.ids, signal: control.signal, abandonar: abandono.signal, alDescartar: () => { fase = 'descartando'; }, ...opciones });
   } catch (e) {
-    if (e instanceof SesionInterrumpida) {
-      const n = e.descartados;
-      process.stderr.write(`Interrumpido (${recibida}) antes de entregar los enlaces: se ${n === 1 ? 'descartó' : 'descartaron'} ${n} ${n === 1 ? 'espacio' : 'espacios'} de prueba.\n`);
+    fase = 'descartando';
+    if (e instanceof SesionInterrumpida && e.sinConfirmar) {
+      // La creación en curso no volvió: no se sabe si el espacio existe y, si existe, no se puede descartar.
+      forzarSalida = true;
+      process.stderr.write(`Se dejó de esperar (${segunda}): ${descartaron(e.descartados)}, pero la creación de la misión ${e.sinConfirmar} estaba en curso y no se pudo confirmar: puede haber quedado un espacio de prueba sin descartar. Revisalo y borralo a mano en el entorno de pruebas.\n`);
+    } else if (e instanceof SesionInterrumpida) {
+      process.stderr.write(`Interrumpido (${recibida ?? 'salida cerrada'}) antes de entregar los enlaces: ${descartaron(e.descartados)}.\n`);
     } else process.stderr.write(`${e.message}\n`);
     return 1;
   }
+  fase = 'sesion';
   process.stdout.write(formatearPreparacion(sesion.preparacion, new Map(sesion.enlaces.map((e) => [e.id, e.url]))));
   process.stdout.write('\nApretá Enter para descartar los espacios de prueba (o Ctrl+C).\n');
+  process.stdout.write(`La sesión se cierra sola a las ${maxHoras} h (--max-horas o CVDD_SESION_MAX_H).\n`);
   const esTerminal = process.stdin.isTTY === true;
   if (!esTerminal) process.stdout.write('La entrada no es una terminal: cerrarla no termina la sesión; terminala con SIGINT, SIGTERM o SIGHUP.\n');
+  let vencida = false;
   await new Promise((listo) => {
     // Con la entrada cerrada nada más mantiene vivo el proceso: sin esto saldría con los espacios sin descartar.
     const vivo = setInterval(() => {}, 1 << 30);
-    const fin = () => { clearInterval(vivo); listo(); };
+    const tope = setTimeout(() => { vencida = true; fin(); }, Math.round(maxHoras * 3_600_000));
+    const fin = () => { clearInterval(vivo); clearTimeout(tope); listo(); };
     if (control.signal.aborted) return fin();
     control.signal.addEventListener('abort', fin, { once: true });
     process.stdin.once('data', fin);
     if (esTerminal) process.stdin.once('end', fin); // Ctrl+D en una terminal
     process.stdin.resume();
   });
+  fase = 'descartando';
+  if (vencida) process.stdout.write(`Pasó el tiempo máximo de la sesión (${maxHoras} h): se descartan los espacios de prueba.\n`);
   const { descartados, errores } = await sesion.descartar();
-  process.stdout.write(`Se ${descartados === 1 ? 'descartó' : 'descartaron'} ${descartados} ${descartados === 1 ? 'espacio' : 'espacios'} de prueba.\n`);
+  if (salidaRota) {
+    process.stderr.write(`La salida estándar se cerró antes de terminar la sesión: ${descartaron(descartados)}.\n`);
+    for (const e of errores) process.stderr.write(`${e}\n`);
+    return 1;
+  }
+  process.stdout.write(`${descartaron(descartados).replace(/^s/, 'S')}.\n`);
   for (const e of errores) process.stderr.write(`${e}\n`);
   return errores.length ? 1 : 0;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  principal(process.argv.slice(2)).then((codigo) => { process.exitCode = codigo; process.stdin.pause(); }, (e) => { process.stderr.write(`${e.stack ?? e}\n`); process.exitCode = 1; });
+  // Quien lee la salida se fue (EPIPE): sin esto Node lanza el error como excepción sin atender y sale con una traza.
+  // La sesión lo toma como un pedido de terminar: descarta todo y sale con 1.
+  for (const flujo of [process.stdout, process.stderr]) {
+    flujo.on('error', (e) => {
+      if (e?.code !== 'EPIPE' && e?.code !== 'ERR_STREAM_DESTROYED') throw e;
+      if (flujo === process.stdout) {
+        salidaRota = true;
+        alRomperSalida();
+      }
+    });
+  }
+  principal(process.argv.slice(2)).then(
+    (resultado) => {
+      const codigo = salidaRota && resultado === 0 ? 1 : resultado; // lo que no se pudo entregar no salió bien
+      process.exitCode = codigo;
+      process.stdin.pause();
+      // Una creación abandonada puede seguir viva (un socket abierto): no se espera a que termine.
+      if (forzarSalida) process.exit(codigo);
+    },
+    (e) => { process.stderr.write(`${e.stack ?? e}\n`); process.exitCode = 1; },
+  );
 }
