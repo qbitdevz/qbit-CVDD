@@ -61,8 +61,9 @@ test.describe('ayuda en producción con telemetría posthog', () => {
       mutar: (dir) => {
         reemplazar(dir, 'cvdd/cvdd.yaml', 'siembra:', TELEMETRIA);
         agregarNota(dir);
-        // Un texto del contrato con HTML: tiene que verse como texto.
-        reemplazar(dir, 'bcdd/contrato.md', '- **Modificado:** REQ-03, pasa de aviso a aprobación obligatoria.', `- **Modificado:** REQ-03, pasa de aviso a aprobación ${HTML} obligatoria.`);
+        // Un texto con HTML: el que escribe el equipo para la novedad de J-01 y el título de J-02 (que va en la plantilla): tienen que verse como texto.
+        reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', 'datos_origen: propuesto-por-agente', `novedades:\n  2: "Ahora pasa ${HTML} esto."\ndatos_origen: propuesto-por-agente`);
+        escribir(dir, 'cvdd/journeys/vendedor/J-02.yaml', journeyYaml({ id: 'J-02', modos: ['ayuda'] }).replace('titulo: "Ver el estado de un pedido"', `titulo: "Ver ${HTML} el estado"`));
       },
     });
     demos.push(demo);
@@ -154,14 +155,21 @@ test.describe('ayuda en producción con telemetría posthog', () => {
     expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(CLAVE);
   });
 
-  test('un texto del contrato con HTML se ve como texto en la tarjeta de la novedad y en la pantalla inicial del tour, y no se ejecuta', async ({ page }) => {
+  test('un texto con HTML (el del equipo, o el título del journey en la plantilla) se ve como texto en la tarjeta de la novedad y en la pantalla inicial del tour, y no se ejecuta', async ({ page }) => {
     const errores = [];
     page.on('pageerror', (e) => errores.push(e.message));
     await page.goto(`${demo.url}/`);
-    await expect(tarjeta(page)).toContainText(`Cambió: pasa de aviso a aprobación ${HTML} obligatoria.`);
+    await expect(tarjeta(page)).toContainText(`Ahora pasa ${HTML} esto.`);
     await expect(tarjeta(page).locator('img')).toHaveCount(0);
     await tarjeta(page).getByRole('button', { name: 'Ver cómo funciona' }).click();
-    await expect(popover(page)).toContainText(`pasa de aviso a aprobación ${HTML} obligatoria.`);
+    await expect(popover(page)).toContainText(`Ahora pasa ${HTML} esto.`);
+    await expect(popover(page).locator('img')).toHaveCount(0);
+    await cerrarGuia(page);
+    await page.reload();
+    await expect(tarjeta(page)).toContainText(`Cambió cómo funciona: «Ver ${HTML} el estado».`);
+    await expect(tarjeta(page).locator('img')).toHaveCount(0);
+    await tarjeta(page).getByRole('button', { name: 'Ver cómo funciona' }).click();
+    await expect(popover(page)).toContainText(`«Ver ${HTML} el estado»`);
     await expect(popover(page).locator('img')).toHaveCount(0);
     await page.waitForTimeout(500);
     expect(await page.evaluate(() => typeof window.__xss)).toBe('undefined');

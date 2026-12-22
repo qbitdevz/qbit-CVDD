@@ -71,29 +71,39 @@ const JOURNEYS = [
 const NOVEDADES = {
   ultimas: { abc123: 3 },
   entradas: [
-    { journey: 'J-01', origen: 'abc123', orden: 2, textos: ['Cambió: uno.', 'Cambió: dos.'] },
-    { journey: 'J-01', origen: 'abc123', orden: 3, textos: ['Cambió: tres.', 'Cambió: dos.'] },
-    { journey: 'J-02', origen: 'abc123', orden: 3, textos: ['Cambió: pedidos.'] },
-    { journey: 'J-03', origen: 'abc123', orden: 3, textos: ['Cambió: misión.'] },
+    { journey: 'J-01', origen: 'abc123', orden: 2, texto: 'Texto del equipo de la versión 2.' },
+    { journey: 'J-01', origen: 'abc123', orden: 3 },
+    { journey: 'J-02', origen: 'abc123', orden: 3, texto: 'Texto del equipo de pedidos.' },
+    { journey: 'J-03', origen: 'abc123', orden: 3 },
   ],
 };
 const elegir = (memoria, ruta = '/') => elegirNovedad({ novedades: NOVEDADES, journeys: JOURNEYS, ruta, memoria });
 
-test('quien nunca vio una novedad ve solo la de la última versión; no se le cuenta la historia', () => {
+test('quien nunca vio una novedad ve solo la de la última versión; no se le cuenta la historia (sin texto del equipo: texto null, la tarjeta es la plantilla)', () => {
   const m = crearMemoria({ almacen: () => almacenFalso() });
-  assert.deepEqual(elegir(m), { journey: 'J-01', origen: 'abc123', orden: 3, textos: ['Cambió: tres.', 'Cambió: dos.'] });
+  assert.deepEqual(elegir(m), { journey: 'J-01', origen: 'abc123', orden: 3, texto: null });
 });
 
-test('quien ya vio la versión 1 ve lo de las versiones 2 y 3 juntas, lo más nuevo primero y sin repetir; una vez vista, no vuelve', () => {
+test('quien ya vio la versión 1 ve las versiones 2 y 3 como una sola novedad (la de la versión más nueva y el texto de esa versión); una vez vista, no vuelve', () => {
   const m = crearMemoria({ almacen: () => almacenFalso() });
   m.marcarNovedad('J-01', 'abc123', 1);
   const n = elegir(m);
-  assert.deepEqual(n, { journey: 'J-01', origen: 'abc123', orden: 3, textos: ['Cambió: tres.', 'Cambió: dos.', 'Cambió: uno.'] });
+  assert.deepEqual(n, { journey: 'J-01', origen: 'abc123', orden: 3, texto: null }, 'la v3 no tiene texto: no se usa el de la v2');
   m.marcarNovedad(n.journey, n.origen, n.orden);
   assert.equal(elegir(m), null);
-  // Una versión más nueva vuelve a ofrecerse, una sola vez por versión.
-  const nueva = { ...NOVEDADES, ultimas: { abc123: 4 }, entradas: [...NOVEDADES.entradas, { journey: 'J-01', origen: 'abc123', orden: 4, textos: ['Cambió: cuatro.'] }] };
-  assert.deepEqual(elegirNovedad({ novedades: nueva, journeys: JOURNEYS, ruta: '/', memoria: m }).orden, 4);
+  // Una versión más nueva vuelve a ofrecerse, una sola vez por versión, con su texto del equipo si lo tiene.
+  const nueva = { ...NOVEDADES, ultimas: { abc123: 4 }, entradas: [...NOVEDADES.entradas, { journey: 'J-01', origen: 'abc123', orden: 4, texto: 'Texto de la versión 4.' }] };
+  assert.deepEqual(elegirNovedad({ novedades: nueva, journeys: JOURNEYS, ruta: '/', memoria: m }), { journey: 'J-01', origen: 'abc123', orden: 4, texto: 'Texto de la versión 4.' });
+});
+
+test('S13 · lo que sale de elegirNovedad tiene solo journey, origen, orden y texto; un texto que no es texto o está vacío no se usa', () => {
+  const m = crearMemoria({ almacen: () => almacenFalso() });
+  for (const texto of [undefined, null, '', '   ', 5, {}, ['x']]) {
+    const n = elegirNovedad({ novedades: { ultimas: { abc123: 3 }, entradas: [{ journey: 'J-01', origen: 'abc123', orden: 3, texto, extra: 'no' }] }, journeys: JOURNEYS, ruta: '/', memoria: m });
+    assert.deepEqual(Object.keys(n), ['journey', 'origen', 'orden', 'texto'], String(texto));
+    assert.equal(n.texto, null, String(texto));
+  }
+  assert.equal(elegir(m, '/pedidos').texto, 'Texto del equipo de pedidos.');
 });
 
 test('solo se ofrece la novedad de un journey de ayuda de la ruta donde está la persona', () => {

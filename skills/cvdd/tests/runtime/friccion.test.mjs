@@ -177,6 +177,25 @@ test('M1 · una referencia menor de 100 ms se toma como 100 ms para la regla del
   assert.equal(fila(calcularFriccion({ journeys: JOURNEYS, corridas, eventos: null }), 'J-01', 1).referenciaUsada, null);
 });
 
+test('M1 · el piso de 100 ms con las dos fuentes de referencia (misiones y corridas en modo test): en 0, 50, 99, 100 y 101 ms, justo el triple del piso (o de la referencia) no marca y un ms más sí', () => {
+  const deMisiones = (referencia, observado) => {
+    const ev = normalizarEventos([...[1, 2, 3, 4, 5].map((i) => paso('J-01', 'mision', 1, referencia, i)), ...[10, 11, 12].map((i) => paso('J-01', 'ayuda', 1, observado, i))]).eventos;
+    return fila(calcularFriccion({ journeys: JOURNEYS, corridas: new Map(), eventos: ev }), 'J-01', 1);
+  };
+  const deCorridas = (referencia, observado) => fila(calcularFriccion({
+    journeys: JOURNEYS, corridas: new Map([['J-01', [{ ancla: 'a1', ms: referencia }]]]), eventos: normalizarEventos([paso('J-01', 'ayuda', 1, observado)]).eventos,
+  }), 'J-01', 1);
+  for (const [fuente, marcas] of [['misiones', deMisiones], ['corridas', deCorridas]]) {
+    for (const referencia of [0, 50, 99, 100, 101]) {
+      const usada = Math.max(referencia, 100);
+      assert.deepEqual(marcas(referencia, 3 * usada).marcas, [], `${fuente}: referencia ${referencia} ms, observado ${3 * usada} (el triple justo)`);
+      assert.deepEqual(marcas(referencia, 3 * usada + 1).marcas, ['tiempo'], `${fuente}: referencia ${referencia} ms, observado ${3 * usada + 1}`);
+      assert.equal(marcas(referencia, 3 * usada + 1).referenciaUsada, usada, `${fuente}: referencia usada con ${referencia} ms`);
+      assert.equal(marcas(referencia, 3 * usada + 1).referencia.ms, referencia, `${fuente}: se informa la referencia real`);
+    }
+  }
+});
+
 test('A6 · una línea mala de un archivo con un evento por línea no tira el archivo: se cuenta como ilegible y las demás valen', () => {
   const bueno = JSON.stringify(inicio('J-01'));
   const r = leerEventos(`${bueno}\nesto no es json\n${bueno}\n{"event": \n\n${bueno}\n`);

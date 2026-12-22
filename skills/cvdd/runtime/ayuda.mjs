@@ -23,10 +23,10 @@ function panel({ ui, titulo, hijos, contenedor = document.body, clave }) {
 const boton = (texto, ui, alTocar, principal = false) => Object.assign(el('button', { texto, type: 'button', ui, ...(principal ? {} : {}) }), { onclick: alTocar });
 
 // El menú de ayuda de una pantalla con más de un recorrido: uno por journey, y cuáles ya hizo la persona.
-// `items`: [{ id, titulo, hecho }]. Un menú a la vez: si ya hay uno abierto, es ese. → { quitar }
+// `items`: [{ id, titulo, hecho }]. Un menú a la vez: si ya hay uno abierto, se vuelve a dibujar con los items y el callback de ahora. → { quitar }
+export const cerrarMenuAyuda = () => document.querySelector('[data-cvdd-ui="ayuda-menu"]')?.remove();
 export function mostrarMenuAyuda({ items, alElegir, contenedor }) {
-  const previo = document.querySelector('[data-cvdd-ui="ayuda-menu"]');
-  if (previo) return { quitar: () => previo.remove() };
+  cerrarMenuAyuda();
   let abierto;
   const quitar = () => abierto?.quitar();
   abierto = panel({
@@ -44,10 +44,10 @@ export function mostrarMenuAyuda({ items, alElegir, contenedor }) {
   return { quitar };
 }
 
-// El aviso de una novedad: qué cambió, y «Ver cómo funciona» (el tour de ese journey) o «Ahora no». Cualquiera de las dos respuestas
-// cierra el aviso y cuenta como vista: no vuelve a salir para esa versión. `clave` identifica qué novedad es (para saber si la que está abierta
-// sigue siendo la que toca). → { quitar }
-export function mostrarNovedad({ titulo, textos, alVer, alDescartar, contenedor, clave }) {
+// El aviso de una novedad: `texto` (la plantilla con el título del journey, o lo que escribió el equipo) y «Ver cómo funciona» (el tour de ese
+// journey) o «Ahora no». Cualquiera de las dos respuestas cierra el aviso y cuenta como vista: no vuelve a salir para esa versión. `clave`
+// identifica qué novedad es (para saber si la que está abierta sigue siendo la que toca). → { quitar }
+export function mostrarNovedad({ texto, alVer, alDescartar, contenedor, clave }) {
   let abierto;
   const quitar = () => abierto?.quitar();
   abierto = panel({
@@ -56,8 +56,7 @@ export function mostrarNovedad({ titulo, textos, alVer, alDescartar, contenedor,
     contenedor,
     clave,
     hijos: [
-      el('p', { texto: TEXTOS.novedadPregunta(titulo), ui: 'novedad-pregunta' }),
-      ...textos.map((t) => el('p', { clase: 'cvdd-espera', texto: t, ui: 'novedad-texto' })),
+      el('p', { clase: 'cvdd-espera', texto, ui: 'novedad-texto' }),
       el('div', { clase: 'cvdd-botones' }, [
         boton(TEXTOS.novedadVer, 'novedad-ver', () => { quitar(); alVer(); }),
         boton(TEXTOS.novedadAhoraNo, 'novedad-despues', () => { quitar(); alDescartar(); }),

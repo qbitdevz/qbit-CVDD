@@ -15,6 +15,9 @@ test.afterAll(async () => {
 const TELEMETRIA = 'telemetria: { proveedor: posthog, consentimiento: requerido }\nsiembra:';
 const SECRETO = 'SECRETO-123';
 const ORIGEN = origenDe('bcdd/contrato.md');
+// La tarjeta de una novedad sin texto del equipo: la plantilla fija con el título del journey (runtime/textos.mjs).
+const TARJETA_J01 = 'Cambió cómo funciona: «Un pedido que supera el crédito espera al encargado». ¿Querés ver el recorrido?';
+const TARJETA_J02 = 'Cambió cómo funciona: «Ver el estado de un pedido». ¿Querés ver el recorrido?';
 
 // J-02 (misma regla que J-01: también recibe la novedad) y J-03 (una nota escrita a mano en un paso `cambio`; cita otra regla y otro
 // requisito, así que no recibe ninguna novedad).
@@ -115,17 +118,15 @@ test.describe('ayuda en producción con telemetría posthog', () => {
     expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('cvdd:')).sort())).toEqual(['cvdd:v1:ana:tours', 'cvdd:v1:anonimo:novedades']);
   });
 
-  test('novedad: se ofrece al cargar la pantalla con el texto del contrato, el tour empieza por la novedad y no vuelve a salir para esa versión', async ({ page }) => {
+  test('novedad: se ofrece al cargar la pantalla con la plantilla fija y el título del journey (nada del contrato), el tour empieza por la novedad y no vuelve a salir para esa versión', async ({ page }) => {
     await page.goto(`${demo.url}/`);
-    await expect(tarjeta(page)).toContainText('Hay una novedad en «Un pedido que supera el crédito espera al encargado».');
-    await expect(tarjeta(page)).toContainText('Cambió: antes "el encargado recibe un aviso", ahora "el pedido queda frenado hasta su aprobación".');
-    await expect(tarjeta(page)).toContainText('Cambió: pasa de aviso a aprobación obligatoria.');
-    // Ni un ID del contrato en lo que ve la persona.
-    expect(await tarjeta(page).innerText()).not.toMatch(/RN-|REQ-/);
+    await expect(tarjeta(page)).toContainText(TARJETA_J01);
+    // Solo la plantilla: ni una palabra de los Cambios del contrato ni un ID.
+    expect(await tarjeta(page).innerText()).not.toMatch(/RN-|REQ-|aprobación obligatoria|el encargado recibe/);
     await tarjeta(page).getByRole('button', { name: 'Ver cómo funciona' }).click();
     await expect(tarjeta(page)).toHaveCount(0);
     await expect(popover(page)).toContainText('Novedad');
-    await expect(popover(page)).toContainText('pasa de aviso a aprobación obligatoria.');
+    await expect(popover(page)).toContainText('Cambió cómo funciona: «Un pedido que supera el crédito espera al encargado». Te mostramos el recorrido.');
     await popover(page).getByRole('button', { name: 'Empezar' }).click();
     await expect(popover(page)).toContainText('Paso 1 de 4');
     await hacerJ01(page);
@@ -133,7 +134,7 @@ test.describe('ayuda en producción con telemetría posthog', () => {
 
     // Recargar: J-01 ya no ofrece su novedad; sigue la de J-02 (misma regla), que se descarta con «Ahora no», y después no hay más.
     await page.reload();
-    await expect(tarjeta(page)).toContainText('Hay una novedad en «Ver el estado de un pedido».');
+    await expect(tarjeta(page)).toContainText(TARJETA_J02);
     await tarjeta(page).getByRole('button', { name: 'Ahora no' }).click();
     await expect(tarjeta(page)).toHaveCount(0);
     await page.reload();
@@ -290,13 +291,13 @@ test.describe('B1 · la novedad es de la persona que está, no de la que había 
     await expect(tarjeta(page)).toHaveCount(1);
     await page.evaluate(() => window.cvdd.usuario('u2'));
     await expect(tarjeta(page)).toHaveCount(1);
-    await expect(tarjeta(page)).toContainText('Hay una novedad en «Un pedido que supera el crédito espera al encargado».');
+    await expect(tarjeta(page)).toContainText(TARJETA_J01);
     await tarjeta(page).getByRole('button', { name: 'Ahora no' }).click();
     expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('cvdd:')).sort())).toEqual(['cvdd:v1:u2:novedades']);
     // Otra carga: u2 ya vio J-01; lo que sigue es la novedad de J-02, y después nada.
     await page.reload();
     await page.evaluate(() => window.cvdd.usuario('u2'));
-    await expect(tarjeta(page)).toContainText('Hay una novedad en «Ver el estado de un pedido».');
+    await expect(tarjeta(page)).toContainText(TARJETA_J02);
     await tarjeta(page).getByRole('button', { name: 'Ahora no' }).click();
     await page.reload();
     await page.evaluate(() => window.cvdd.usuario('u2'));
@@ -307,7 +308,7 @@ test.describe('B1 · la novedad es de la persona que está, no de la que había 
   test('si la tarjeta se mostró para una persona y luego la aplicación dice que es otra que ya la vio, se retira; si el aviso ya era otro, se cambia por el de la nueva', async ({ page }) => {
     await sembrar(page, vistas('u3', ['J-01']));
     await page.goto(`${demo.url}/`);
-    await expect(tarjeta(page)).toContainText('«Un pedido que supera el crédito espera al encargado»');
+    await expect(tarjeta(page)).toContainText(TARJETA_J01);
     await page.evaluate(() => window.cvdd.usuario('u3'));
     // u3 ya vio J-01: le toca la novedad de J-02, no la de J-01.
     await expect(tarjeta(page)).toHaveCount(1);
@@ -315,12 +316,104 @@ test.describe('B1 · la novedad es de la persona que está, no de la que había 
     await expect(tarjeta(page)).not.toContainText('«Un pedido que supera el crédito espera al encargado»');
   });
 
-  test('una novedad cuyo tour ya empezó no se interrumpe porque la aplicación diga quién es', async ({ page }) => {
+  test('una novedad cuyo tour ya empezó no se interrumpe porque la aplicación diga quién es, y no se abre otra tarjeta encima (u4 todavía no vio nada: sin la guarda, le tocaría una)', async ({ page }) => {
     await page.goto(`${demo.url}/`);
     await tarjeta(page).getByRole('button', { name: 'Ver cómo funciona' }).click();
     await expect(popover(page)).toContainText('Novedad');
+    await expect(tarjeta(page)).toHaveCount(0);
     await page.evaluate(() => window.cvdd.usuario('u4'));
     await expect(popover(page)).toContainText('Novedad');
+    await page.waitForTimeout(300);
+    await expect(tarjeta(page)).toHaveCount(0);
+    // Lo mismo con el tour ya empezado (después de «Empezar»): sigue sin haber tarjeta.
+    await popover(page).getByRole('button', { name: 'Empezar' }).click();
+    await expect(popover(page)).toContainText('Paso 1 de 4');
+    await page.evaluate(() => window.cvdd.usuario('u5'));
+    await page.waitForTimeout(300);
+    await expect(tarjeta(page)).toHaveCount(0);
+    await expect(popover(page)).toContainText('Paso 1 de 4');
+  });
+
+  test('B1 · una sola página, varias personas seguidas (anónimo → u1 → u5 → u6): la tarjeta es la de quien está, y lo anotado queda solo para quien la respondió, sin escribir nada bajo «anonimo»', async ({ page }) => {
+    const u1 = { [`J-01|${ORIGEN}`]: 2, [`J-02|${ORIGEN}`]: 2 };
+    const u5 = { [`J-01|${ORIGEN}`]: 2 };
+    await page.addInitScript(([a, b]) => {
+      if (localStorage.getItem('cvdd:v1:u1:novedades')) return; // solo la primera carga
+      localStorage.setItem('cvdd:v1:u1:novedades', JSON.stringify(a));
+      localStorage.setItem('cvdd:v1:u5:novedades', JSON.stringify(b));
+    }, [u1, u5]);
+    await page.goto(`${demo.url}/`);
+    await expect(tarjeta(page)).toContainText(TARJETA_J01); // todavía no se sabe quién es
+    await page.evaluate(() => window.cvdd.usuario('u1'));
+    await expect(tarjeta(page)).toHaveCount(0); // u1 ya vio las dos
+    await page.evaluate(() => window.cvdd.usuario('u5'));
+    await expect(tarjeta(page)).toContainText(TARJETA_J02); // u5 vio J-01: le toca J-02
+    await page.evaluate(() => window.cvdd.usuario('u6'));
+    await expect(tarjeta(page)).toHaveCount(1);
+    await expect(tarjeta(page)).toContainText(TARJETA_J01); // u6 no vio nada: la primera
+    await tarjeta(page).getByRole('button', { name: 'Ahora no' }).click();
+    await expect(tarjeta(page)).toHaveCount(0);
+    const guardado = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((k) => k.startsWith('cvdd:')).sort().map((k) => [k, JSON.parse(localStorage.getItem(k))])));
+    expect(Object.keys(guardado)).toEqual(['cvdd:v1:u1:novedades', 'cvdd:v1:u5:novedades', 'cvdd:v1:u6:novedades']);
+    expect(guardado['cvdd:v1:u1:novedades']).toEqual(u1);
+    expect(guardado['cvdd:v1:u5:novedades']).toEqual(u5);
+    expect(guardado['cvdd:v1:u6:novedades']).toEqual({ [`J-01|${ORIGEN}`]: 2 });
+  });
+
+  test('S13 · con la dirección ?cvdd=J-01&cvdd-modo=ayuda no se abre ninguna tarjeta de novedad mientras corre el tour: ni al cargar, ni si la aplicación dice quién es antes o después', async ({ page }) => {
+    // `usuario()` ANTES de la oferta al cargar: se llama en el mismo instante en que el runtime deja `window.cvdd`.
+    await page.addInitScript(() => {
+      let api;
+      Object.defineProperty(window, 'cvdd', { configurable: true, get: () => api, set: (v) => { api = v; v.usuario('u9'); } });
+    });
+    await page.goto(`${demo.url}/?cvdd=J-01&cvdd-modo=ayuda`);
+    await expect(popover(page)).toContainText('Paso 1 de 4');
+    await page.waitForTimeout(400);
+    await expect(tarjeta(page)).toHaveCount(0);
+    await page.evaluate(() => window.cvdd.usuario('u10'));
+    await page.waitForTimeout(300);
+    await expect(tarjeta(page)).toHaveCount(0);
+    await expect(popover(page)).toContainText('Paso 1 de 4');
+    // Sin el modo explícito, en un build de ayuda, la dirección también lo abre como tour: lo mismo.
+    await page.goto(`${demo.url}/?cvdd=J-02`);
+    await expect(popover(page)).toContainText('Paso 1 de 1');
+    await page.waitForTimeout(300);
+    await expect(tarjeta(page)).toHaveCount(0);
+  });
+
+  test('S13 · lo que se pide a mano sigue andando: cvdd.ofrecerNovedad() después del tour de la dirección ofrece la que toca', async ({ page }) => {
+    await page.goto(`${demo.url}/?cvdd=J-01&cvdd-modo=ayuda`);
+    await expect(popover(page)).toContainText('Paso 1 de 4');
+    await page.locator('.driver-popover-close-btn').click();
+    await expect(tarjeta(page)).toHaveCount(0);
+    await page.evaluate(() => { window.cvdd.ofrecerNovedad(); });
+    await expect(tarjeta(page)).toContainText(TARJETA_J01);
+  });
+});
+
+test.describe('S13 · el texto de la tarjeta que escribe el equipo (`novedades` del journey)', () => {
+  let demo;
+  const TEXTO_EQUIPO = 'Ahora un pedido que pasa el crédito espera al encargado.';
+  test.beforeAll(async () => {
+    demo = await levantarDemo({
+      modo: 'ayuda', modeVite: 'production',
+      mutar: (dir) => {
+        agregarJourneys(dir);
+        reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', 'datos_origen: propuesto-por-agente', `novedades:\n  2: "${TEXTO_EQUIPO}"\ndatos_origen: propuesto-por-agente`);
+      },
+    });
+    demos.push(demo);
+  });
+
+  test('con texto del equipo para esa versión, la tarjeta y la pantalla inicial del tour lo muestran en lugar de la plantilla; el journey sin texto sigue con la plantilla', async ({ page }) => {
+    await page.goto(`${demo.url}/`);
+    await expect(tarjeta(page)).toContainText(TEXTO_EQUIPO);
+    await expect(tarjeta(page)).not.toContainText('Cambió cómo funciona');
+    await tarjeta(page).getByRole('button', { name: 'Ver cómo funciona' }).click();
+    await expect(popover(page)).toContainText(TEXTO_EQUIPO);
+    await popover(page).locator('.driver-popover-close-btn').click();
+    await page.reload();
+    await expect(tarjeta(page)).toContainText(TARJETA_J02);
   });
 });
 
@@ -373,6 +466,29 @@ test.describe('A9 · la ayuda de una pantalla: un menú a la vez, y lo que se el
     await page.evaluate(() => localStorage.setItem('cvdd:v1:anonimo:tours', '{}'));
     await page.evaluate(() => { window.cvdd.ayuda({ primeraVez: true }); });
     await expect(menu(page)).toHaveCount(1);
+  });
+
+  test('S13 · una segunda llamada a ayuda() vuelve a dibujar el menú abierto con los items y el callback nuevos (no se queda con los de la primera), y si ya no hay nada que ofrecer lo cierra', async ({ page }) => {
+    await hechos(page, ['J-01']);
+    await sinNovedad(page);
+    await page.evaluate(() => { window.cvdd.ayuda(); });
+    await expect(menu(page).locator('button')).toHaveText(['Un pedido que supera el crédito espera al encargado (ya la viste)', 'Ver el estado de un pedido', 'Dejar una nota en el pedido', 'Cerrar']);
+    // La segunda llamada ofrece solo lo que falta, y con otro callback: lo que se elija corre con ese.
+    await page.evaluate(() => { window.__fin = []; window.cvdd.ayuda(undefined, { primeraVez: true, alTerminar: () => window.__fin.push('segundo') }); });
+    await expect(menu(page)).toHaveCount(1);
+    await expect(menu(page).locator('button')).toHaveText(['Ver el estado de un pedido', 'Dejar una nota en el pedido', 'Cerrar']);
+    await menu(page).getByRole('button', { name: 'Ver el estado de un pedido' }).click();
+    await expect(menu(page)).toHaveCount(0);
+    await ancla(page, 'btn-nuevo-pedido').click();
+    await popover(page).getByRole('button', { name: 'Listo' }).click();
+    expect(await page.evaluate(() => window.__fin)).toEqual(['segundo']);
+    // Con todo hecho, una segunda llamada con primeraVez no deja abierto un menú viejo.
+    await page.evaluate(() => localStorage.setItem('cvdd:v1:anonimo:tours', JSON.stringify({ 'J-01': 'x', 'J-02': 'x' })));
+    await page.evaluate(() => { window.cvdd.ayuda(); });
+    await expect(menu(page)).toHaveCount(1);
+    await page.evaluate(() => localStorage.setItem('cvdd:v1:anonimo:tours', JSON.stringify({ 'J-01': 'x', 'J-02': 'x', 'J-03': 'x' })));
+    expect(await page.evaluate(() => window.cvdd.ayuda(undefined, { primeraVez: true }))).toBeNull();
+    await expect(menu(page)).toHaveCount(0);
   });
 
   test('llamar dos veces a ayuda() no apila menús: queda uno', async ({ page }) => {

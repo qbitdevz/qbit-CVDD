@@ -273,7 +273,7 @@ test('A3 · si la persona se dio de baja en PostHog, cualquier valor verdadero (
 });
 
 test('A4 · el evento de la misión sin un resultado válido no sale (journey y modo no bastan)', () => {
-  for (const resultado of [undefined, null, '', 'quizás', 'APROBADA', 3, {}]) {
+  for (const resultado of [undefined, null, '', 'quizás', 'APROBADA', 'aprobada ', 3, true, {}, []]) {
     const c = clienteFalso();
     const t = fabrica(c);
     t.consentir();

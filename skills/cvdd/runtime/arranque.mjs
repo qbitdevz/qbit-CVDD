@@ -4,21 +4,22 @@
 //   · `cvdd.ayuda(id)` el tour de un journey; `cvdd.ayuda()` el de esta pantalla (o un menú si hay más de uno); con
 //     `{ primeraVez: true }` solo si la persona no lo completó antes. Los tours completados se recuerdan por usuario en localStorage
 //     (`cvdd.usuario(id)` dice quién es, y rechaza un identificador vacío o que no sea texto ni número; `cvdd.yaVisto(id)` lo consulta).
-//   · Tours de novedades: si el build trae `novedades` (de los Cambios del contrato), al cargar se ofrece una vez por persona y por
-//     versión la de un journey de esta pantalla; `cvdd.ofrecerNovedad()` lo repite al cambiar de pantalla en una SPA. Se decide para la
+//   · Tours de novedades: si el build trae `novedades` (qué journey y qué versión; ningún texto de los Cambios: la tarjeta es una plantilla con el
+//     título del journey o el texto del equipo), al cargar se ofrece una vez por persona y por versión la de un journey de esta pantalla (no con
+//     `?cvdd=J-NN` en la dirección ni mientras corre una guía); `cvdd.ofrecerNovedad()` lo repite al cambiar de pantalla en una SPA. Se decide para la
 //     persona que se conoce al mostrarla: si después `cvdd.usuario(id)` dice que es otra, se vuelve a decidir (se retira el aviso que esa
 //     persona ya vio) y lo que se responde queda anotado para quien lo vio.
 //   · Telemetría (§10): solo si el build la trae (`telemetria.proveedor: posthog`). No envía nada hasta `cvdd.consentir()` (o una
 //     función `consentimiento` de `cvdd.configurarTelemetria`); usa `window.posthog` o el cliente que se le pase.
 // La persona que cierra una guía lanzada por la dirección dispara el evento `cvdd:abandono` de `window`.
 import { ofrecerNovedadEn } from './ayuda-novedad.mjs';
-import { mostrarMenuAyuda } from './ayuda.mjs';
+import { cerrarMenuAyuda, mostrarMenuAyuda } from './ayuda.mjs';
+import { crearGuias, unir } from './guias.mjs';
 import { crearMemoria } from './memoria.mjs';
 import { rutaDe } from './novedades.mjs';
 import { TEXTOS } from './textos.mjs';
 
-// Todos los ganchos de la lista, en orden; los que no están se saltean.
-export const unir = (...fns) => (...args) => { for (const f of fns) f?.(...args); };
+export { unir };
 
 export function arrancar({ modo, build, journeys, iniciarTour, novedades = null, telemetria = null, mision = null }) {
   const memoria = crearMemoria();
@@ -29,28 +30,24 @@ export function arrancar({ modo, build, journeys, iniciarTour, novedades = null,
   };
   const avisar = (nombre) => (detalle) => window.dispatchEvent(new CustomEvent(nombre, { detail: detalle }));
 
-  // Guías (tours) en curso: mientras haya una no se abre un aviso de novedad nuevo encima.
-  let enCurso = 0;
+  // Guías (tours) en curso: mientras haya una no se abre un aviso de novedad nuevo encima (guias.mjs: hasta que la guía llama a su cierre).
+  const guias = crearGuias();
+
+  // La dirección pide un journey (`?cvdd=J-NN`): esa carga no ofrece novedades por su cuenta, ni siquiera si la aplicación dice quién es antes de
+  // que el tour empiece. `cvdd.ofrecerNovedad()` a mano sigue funcionando.
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get('cvdd');
 
   // Un solo lugar donde se lanza un tour: recuerda cuando se completa y avisa a la telemetría (con el modo de lo que la persona hace).
   const lanzarTour = (journey, opciones = {}, comoSe = 'ayuda') => {
     const rastro = telemetria?.rastrear(journey, comoSe);
-    enCurso++;
-    let tour;
-    try {
-      tour = iniciarTour(journey, {
-        ...opciones,
-        alIniciar: unir(rastro?.alIniciar, opciones.alIniciar),
-        alPaso: unir(rastro?.alPaso, opciones.alPaso),
-        alTerminar: unir(() => memoria.marcarTour(journey.id), opciones.alTerminar),
-        alAbandonar: unir(rastro?.alAbandonar, opciones.alAbandonar),
-      });
-    } catch (e) {
-      enCurso--;
-      throw e;
-    }
-    Promise.resolve(tour?.terminado).then(() => { enCurso--; }, () => { enCurso--; });
-    return tour;
+    return guias.lanzar((paraElTour) => iniciarTour(journey, paraElTour), {
+      ...opciones,
+      alIniciar: unir(rastro?.alIniciar, opciones.alIniciar),
+      alPaso: unir(rastro?.alPaso, opciones.alPaso),
+      alTerminar: unir(() => memoria.marcarTour(journey.id), opciones.alTerminar),
+      alAbandonar: unir(rastro?.alAbandonar, opciones.alAbandonar),
+    });
   };
 
   const deEstaPantalla = () => journeys.filter((j) => j.modos.includes('ayuda') && rutaDe(j.ruta) === rutaDe(window.location.pathname));
@@ -66,6 +63,8 @@ export function arrancar({ modo, build, journeys, iniciarTour, novedades = null,
       const aqui = deEstaPantalla();
       if (aqui.length === 0) return void console.warn('CVDD: no hay una guía de ayuda para esta pantalla.');
       const ofrecidos = primeraVez ? aqui.filter((j) => !memoria.tourCompleto(j.id)) : aqui;
+      // Un menú abierto con los items de una llamada anterior ya no vale: el de ahora lo reemplaza (o se cierra si ahora no hay menú que mostrar).
+      if (ofrecidos.length <= 1) cerrarMenuAyuda();
       if (ofrecidos.length === 0) return null;
       if (ofrecidos.length === 1) return lanzarTour(ofrecidos[0], paraElTour);
       return mostrarMenuAyuda({ items: ofrecidos.map(({ id: i, titulo }) => ({ id: i, titulo, hecho: memoria.tourCompleto(i) })), alElegir: (i) => lanzarTour(buscar(i), paraElTour) });
@@ -77,12 +76,12 @@ export function arrancar({ modo, build, journeys, iniciarTour, novedades = null,
 
   const novedad = (extra = {}) => ofrecerNovedadEn({
     novedades, journeys, ruta: window.location.pathname, memoria,
-    alVer: (j, n) => lanzarTour(j, { intro: { titulo: TEXTOS.novedadTitulo, texto: n.textos.join(' '), boton: TEXTOS.novedadEmpezar } }, 'novedad'),
+    alVer: (j, n) => lanzarTour(j, { intro: { titulo: TEXTOS.novedadTitulo, texto: n.texto ?? TEXTOS.novedadIntro(j.titulo), boton: TEXTOS.novedadEmpezar } }, 'novedad'),
     ...extra,
   });
   const ofrecerNovedad = () => novedad();
   // La aplicación dijo quién es: lo que se había ofrecido era para quien no se sabía quién era; se vuelve a decidir para esta persona.
-  const reevaluarNovedad = () => novedad({ reemplazar: true, soloRetirar: enCurso > 0 });
+  const reevaluarNovedad = () => novedad({ reemplazar: true, soloRetirar: guias.enCurso() || Boolean(id) });
 
   const api = {
     modo,
@@ -105,8 +104,6 @@ export function arrancar({ modo, build, journeys, iniciarTour, novedades = null,
   };
   window.cvdd = api;
 
-  const params = new URLSearchParams(window.location.search);
-  const id = params.get('cvdd');
   const lanzar = () => {
     if (!id) return void ofrecerNovedad();
     const j = journeys.find((x) => x.id === id);
