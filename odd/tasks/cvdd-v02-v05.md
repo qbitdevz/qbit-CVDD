@@ -11,6 +11,8 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 - **S4 — v0.4.** §12: «Modo ayuda en producción, tours de novedades desde Cambios de BCDD, eventos PostHog» — «Onboarding y medición de fricción». §10 events `cvdd_journey_iniciado`, `cvdd_paso_completado`, `cvdd_journey_abandonado`, `cvdd_mision_resultado`; «Consentimiento previo»; «**Nunca** se envían valores tipeados, solo qué ancla se tocó»; friction rule «Un paso que tarda más del triple de su referencia, o con abandono mayor al 20%, se marca con fricción en el informe».
 - **S5 — v0.5.** §12: «Agente ingenuo: un LLM con navegador intenta la misión solo con el texto simple» — «Detectar textos o pantallas confusas antes del cliente».
 
+- **S6 — Strict equivalence table (BCDD 0.6.0).** BCDD session, verbatim: «Formato FIJO de la tabla de equivalencias en el índice de un contrato dividido (references/redaccion.md, Proyectos grandes): encabezado `## Equivalencias de ID` (en inglés `## ID equivalences`), columnas `| ID anterior | ID nuevo |` (en inglés `| Previous ID | New ID |`), comparadas sin tildes y en minúsculas; una fila por ID que cambió; cada celda un ID de regla o requisito (con o sin prefijo de módulo); regla→regla y requisito→requisito; anterior sin repetir y distinto del nuevo. BCDD lint da error si no se cumple. Ya pueden leerla de forma estricta.» And for coverage: «resuelve ID viejos con esa tabla (lista idAnterior, sin encadenar, gana la primera fila) y sin_mision con ID viejo vale para el nuevo. Su docs/cvdd.md §11.3 puede dejar de decir que la cobertura de un contrato dividido la da solo cvdd lint.» CVDD must resolve exactly like BCDD (no chaining, first row wins) and stop accepting the tolerant column names.
+
 ## Tasks
 
 | ID | Specs | Route | Status | Commit |
@@ -19,6 +21,7 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 | T2 | S2 | gentle-ai-worker, worktree ../qbit-CVDD-v02, branch feat/cvdd-v0.2 (parallel with T1) | pending | — |
 | T3 | S3 | worker after T2 | pending | — |
 | T4 | S4 | worker after T3 | pending | — |
+| T1b | S6 | gentle-ai-worker, branch feat/cvdd-equivalencias-estrictas (parallel with T2) | done | see L6 |
 | T5 | S5 | worker after T4; LLM provider/credentials decision first | pending | — |
 
 ## Log
@@ -27,3 +30,5 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 - **L2** (user decisions): Alcance «Todo hasta v0.5»; Tour «Driver.js (Recomendado)»; Build «Plugin de Vite + receta genérica (Recomendado)»; Prueba real «App de demo de Distribuidora Norte (Recomendado)».
 - **L3** (context): CVDD 0.1.0 released (tag v0.1.0, main 7ed3298); BCDD 0.5.0 released.
 - **L4** (T1 evidence): RED 12/15 in test/equivalencias.test.mjs, GREEN 14/14 (one vacuous test removed); `npm test` 243/243; `lint:ejemplo` 0/5; `lint:solo` 0; `test:e2e` J-01 green. No «[BCDD 0.5]» marker left; `qbit-ivd` gone; Driver.js recorded as decided. Differences followed from BCDD: §6.2 only «(redacción)» exists (removed the never-implemented «posible cambio de redacción» lint claim); equivalence table read tolerantly by column name (BCDD fixes no title/columns); BCDD `cobertura.mjs` ignores split contracts, so only `cvdd lint` covers them; delivery evidence lives in the REQ Fuente column as «entregado: nombre · fecha · medio». New warning «! J-01: cita RN-02, que en la tabla de equivalencias de bcdd/contrato.md pasó a VEN-RN-02: actualizá el journey al ID nuevo.» Leftover: comment «el contrato v2 todavía no tiene columna Ejemplo» in the example J-01 (T2 surface).
+- **L5** (BCDD session, correlation 4f5b385566c0de295ae5c46b893189a6): BCDD 0.6.0 released (tag v0.6.0, PR #3) with the fixed equivalence table format and `cobertura.mjs` reading split contracts → S6/T1b.
+- **L6** (T1b evidence): RED 15/33 then GREEN 33/33 in test/equivalencias.test.mjs; `npm test` 262/262; `lint:ejemplo` 0/5; `lint:solo` 0; `test:e2e` green. Parity with BCDD 0.6.0 `cobertura.mjs --json` and `lint.mjs` over 11 table variants: same old→new rule IDs and same error/no-error verdict. Malformed table: one CVDD error, valid rows still used: «✖ bcdd/contrato.md: la tabla «Equivalencias de ID» no cumple el formato fijo de BCDD 0.6.0 y CVDD ignora lo que no entiende: corregila con el lint de BCDD (scripts/lint.mjs).»

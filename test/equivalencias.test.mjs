@@ -1,4 +1,5 @@
-// Equivalencia de ID de BCDD 0.5 (docs/cvdd.md §6.3): un contrato dividido por módulo, ID viejos del journey.
+// Equivalencia de ID de BCDD 0.6.0 (docs/cvdd.md §6.3): un contrato dividido por módulo, ID viejos del journey,
+// con la tabla de formato fijo («## Equivalencias de ID», «ID anterior | ID nuevo»), sin encadenar y con la primera fila ganando.
 // Siempre a través de la CLI real, con el contrato dividido de test/fixtures/dividido/.
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -141,6 +142,118 @@ describe('un journey con ID viejos sobre un contrato dividido', () => {
         ],
       }),
     });
+  });
+});
+
+// ---------- Formato fijo de la tabla (BCDD 0.6.0, references/redaccion.md «Proyectos grandes») ----------
+const TABLA = INDICE.slice(INDICE.indexOf('| ID anterior | ID nuevo |'));
+const ERROR_TABLA = 'bcdd/contrato.md: la tabla «Equivalencias de ID» no cumple el formato fijo de BCDD 0.6.0 y CVDD ignora lo que no entiende: corregila con el lint de BCDD (scripts/lint.mjs).';
+const AVISOS_UNO = [avisoRn('REQ-03', 'VEN-REQ-03'), avisoRn('RN-02', 'VEN-RN-02'), AVISO_PROPUESTO];
+const SIN_RESOLVER = ['J-01: cita REQ-03, que no existe en el contrato.', 'J-01: cita RN-02, que no existe en el contrato.'];
+const AVISOS_SIN_RESOLVER = [AVISO_PROPUESTO, 'bcdd/contrato.md: VEN-RN-01 está acordada y no tiene journey ni motivo en «sin_mision».', 'bcdd/contrato.md: VEN-RN-02 está acordada y no tiene journey ni motivo en «sin_mision».'];
+const conTabla = (tabla, titulo = '## Equivalencias de ID') => INDICE.replace('## Equivalencias de ID', titulo).replace(TABLA, tabla);
+
+describe('formato fijo de la tabla de equivalencias', () => {
+  test('el título y las columnas en inglés («## ID equivalences», «Previous ID | New ID») se leen igual (exit 0)', () => {
+    const indice = conTabla(TABLA.replace('| ID anterior | ID nuevo |', '| Previous ID | New ID |'), '## ID equivalences');
+    esperar(lint(dividido({ indice })), { code: 0, stdout: salida({ cabecera: CABECERA, avisos: AVISOS_UNO }) });
+  });
+
+  test('el título numerado, las columnas en mayúsculas y los ID entre comillas invertidas se leen igual', () => {
+    const indice = conTabla(TABLA.replace('| ID anterior | ID nuevo |', '| ID  ANTERIOR | Id Nuevo |').replace(/\| (REQ-03|RN-0\d) \| (VEN-[A-Z]+-0\d) \|/g, '| `$1` | `$2` |'), '## 3. Equivalencias de ID');
+    esperar(lint(dividido({ indice })), { code: 0, stdout: salida({ cabecera: CABECERA, avisos: AVISOS_UNO }) });
+  });
+
+  test('los nombres tolerantes de antes («ID viejo | ID nuevo») ya no se aceptan: un error y el ID viejo no se resuelve (exit 1)', () => {
+    const indice = conTabla(TABLA.replace('| ID anterior | ID nuevo |', '| ID viejo | ID nuevo |'));
+    esperar(lint(dividido({ indice })), { code: 1, stdout: salida({ cabecera: CABECERA, errores: [ERROR_TABLA, ...SIN_RESOLVER], avisos: AVISOS_SIN_RESOLVER }) });
+  });
+
+  test('«Antes | Ahora» tampoco se acepta', () => {
+    const indice = conTabla(TABLA.replace('| ID anterior | ID nuevo |', '| Antes | Ahora |'));
+    esperar(lint(dividido({ indice })), { code: 1, stdout: salida({ cabecera: CABECERA, errores: [ERROR_TABLA, ...SIN_RESOLVER], avisos: AVISOS_SIN_RESOLVER }) });
+  });
+
+  test('una tabla con las columnas correctas bajo otro título no es la tabla de equivalencias: no se lee y no hay error', () => {
+    const indice = conTabla(TABLA, '## Cambios de ID');
+    esperar(lint(dividido({ indice })), { code: 1, stdout: salida({ cabecera: CABECERA, errores: SIN_RESOLVER, avisos: AVISOS_SIN_RESOLVER }) });
+  });
+
+  test('una sección «Equivalencias de ID» sin tabla es un error', () => {
+    const indice = conTabla('Todavía no hay equivalencias.\n');
+    esperar(lint(dividido({ indice })), { code: 1, stdout: salida({ cabecera: CABECERA, errores: [ERROR_TABLA, ...SIN_RESOLVER], avisos: AVISOS_SIN_RESOLVER }) });
+  });
+
+  test('una tabla dentro de un bloque de código no se lee: la sección queda sin tabla (error)', () => {
+    const indice = conTabla('```markdown\n' + TABLA + '```\n');
+    esperar(lint(dividido({ indice })), { code: 1, stdout: salida({ cabecera: CABECERA, errores: [ERROR_TABLA, ...SIN_RESOLVER], avisos: AVISOS_SIN_RESOLVER }) });
+  });
+});
+
+describe('resolución como BCDD 0.6.0: sin encadenar y gana la primera fila', () => {
+  const journeyCon = (id) => JOURNEY.replace('rn: [RN-02]', `rn: [RN-02, ${id}]`).replace(
+    '  RN-02: { regla: "sha256:0d21927f8dce" }',
+    `  RN-02: { regla: "sha256:0d21927f8dce" }\n  ${id}: { regla: "sha256:0d21927f8dce" }`,
+  );
+
+  test('A→B y B→C no hacen A→C: A no existe, B sí se resuelve', () => {
+    const indice = conTabla(TABLA.trimEnd() + '\n| RN-90 | RN-91 |\n| RN-91 | VEN-RN-02 |\n');
+    esperar(lint(dividido({ indice, journey: journeyCon('RN-90') })), {
+      code: 1,
+      stdout: salida({ cabecera: CABECERA, errores: ['J-01: cita RN-90, que no existe en el contrato.'], avisos: AVISOS_UNO }),
+    });
+    esperar(lint(dividido({ indice, journey: journeyCon('RN-91') })), {
+      code: 0,
+      stdout: salida({ cabecera: CABECERA, avisos: [avisoRn('REQ-03', 'VEN-REQ-03'), avisoRn('RN-02', 'VEN-RN-02'), avisoRn('RN-91', 'VEN-RN-02'), AVISO_PROPUESTO] }),
+    });
+  });
+
+  test('un ID anterior repetido es un error y gana la primera fila', () => {
+    const indice = conTabla(TABLA.replace('| RN-02 | VEN-RN-02 |', '| RN-02 | VEN-RN-02 |\n| RN-02 | VEN-RN-01 |'));
+    esperar(lint(dividido({ indice })), { code: 1, stdout: salida({ cabecera: CABECERA, errores: [ERROR_TABLA], avisos: AVISOS_UNO }) });
+  });
+
+  test('con las filas repetidas al revés gana la que va primero (VEN-RN-01)', () => {
+    const indice = conTabla(TABLA.replace('| RN-02 | VEN-RN-02 |', '| RN-02 | VEN-RN-01 |\n| RN-02 | VEN-RN-02 |'));
+    const r = lint(dividido({ indice }));
+    assert.equal(r.stderr, '');
+    assert.ok(r.stdout.includes(avisoRn('RN-02', 'VEN-RN-01')), r.stdout);
+    assert.ok(!r.stdout.includes(avisoRn('RN-02', 'VEN-RN-02')), r.stdout);
+    assert.ok(r.stdout.includes(ERROR_TABLA), r.stdout);
+    assert.equal(r.code, 1);
+  });
+});
+
+describe('una tabla mal formada es un solo error que remite al lint de BCDD; las filas válidas se siguen usando', () => {
+  const casos = {
+    'una regla que pasa a un requisito': '| RN-98 | VEN-REQ-01 |',
+    'un requisito que pasa a una regla': '| REQ-98 | VEN-RN-01 |',
+    'un ID anterior igual al nuevo': '| RN-98 | RN-98 |',
+    'una celda que no es un ID (anterior)': '| la regla vieja | VEN-RN-01 |',
+    'una celda que no es un ID (nuevo)': '| RN-98 | — |',
+    'una celda vacía': '| RN-98 |  |',
+  };
+  for (const [nombre, fila] of Object.entries(casos)) {
+    test(nombre, () => {
+      const indice = conTabla(TABLA.trimEnd() + `\n${fila}\n`);
+      esperar(lint(dividido({ indice })), { code: 1, stdout: salida({ cabecera: CABECERA, errores: [ERROR_TABLA], avisos: AVISOS_UNO }) });
+    });
+  }
+
+  test('varias filas malas siguen siendo un solo error', () => {
+    const indice = conTabla(TABLA.trimEnd() + `\n${Object.values(casos).join('\n')}\n`);
+    esperar(lint(dividido({ indice })), { code: 1, stdout: salida({ cabecera: CABECERA, errores: [ERROR_TABLA], avisos: AVISOS_UNO }) });
+  });
+
+  test('un contrato de un solo archivo sin tabla no tiene este error', () => {
+    esperar(lint(proyecto()), { code: 0, stdout: salida() });
+  });
+});
+
+describe('«sin_mision» con el ID anterior', () => {
+  test('el motivo escrito con RN-01 vale para VEN-RN-01 aunque ningún journey la cite (sin aviso, exit 0)', () => {
+    assert.ok(CONFIG.includes('  RN-01: "El límite lo fija Administración."'));
+    esperar(lint(dividido()), { code: 0, stdout: salida({ cabecera: CABECERA, avisos: AVISOS_UNO }) });
   });
 });
 

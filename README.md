@@ -57,7 +57,8 @@ symlinks are skipped while searching). `test-results/` and
 `playwright-report/` are Playwright output: keep them out of git.
 
 If BCDD splits the contract by module, `cvdd lint` reads the modules and resolves the old IDs a journey cites
-through the equivalence table in the index, with a warning to update the journey ([`docs/cvdd.md`](docs/cvdd.md) §6.3).
+through the equivalence table in the index (fixed format since BCDD 0.6.0: `## ID equivalences` with `Previous ID | New ID`,
+no chaining, first row wins), with a warning to update the journey ([`docs/cvdd.md`](docs/cvdd.md) §6.3).
 
 Moving from alone to BCDD keeps the rule IDs and the seals: BCDD Adopt reads `cvdd/reglas.md` as its
 source (see [`docs/cvdd.md`](docs/cvdd.md) §4.2).
