@@ -96,9 +96,10 @@ function leerFuente(data, p) {
 // (`product`, `olive`); tampoco los parecidos de otro alfabeto (una `р` cirílica). Por eso la lista de
 // `entornos_validacion` no debe tener nombres así.
 export const NOMBRES_PRODUCCION = ['prod', 'production', 'produccion', 'producción', 'prd', 'live'];
-// Minúsculas y sin tildes (NFKC, sin caracteres de ancho cero y NFD sin marcas combinantes), para comparar.
+// Minúsculas y sin tildes (NFKC, sin caracteres de formato Unicode —`\p{Cf}`: ancho cero, U+00AD, U+180E, U+2061…— y NFD
+// sin marcas combinantes), para comparar.
 export const normalizarNombreEntorno = (nombre) =>
-  String(nombre).normalize('NFKC').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  String(nombre).normalize('NFKC').replace(/\p{Cf}/gu, '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const PALABRAS_PRODUCCION = new Set(NOMBRES_PRODUCCION.map(normalizarNombreEntorno));
 // Las palabras son tramos de letras a-z o de dígitos 0-9, después de normalizar: cualquier otro carácter (también una letra
 // no ASCII que no se descompone, como `ø` o `名`) corta la palabra, así `prodø` sigue pareciendo producción.

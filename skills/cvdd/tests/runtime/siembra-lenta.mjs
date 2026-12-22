@@ -4,6 +4,7 @@
 //   CREAR <id>               devolvió el espacio
 //   DESCARTANDO <id> / DESCARTAR <id>
 // CVDD_SIEMBRA_MS: cuánto tarda `crear` (600); CVDD_DESCARTE_MS: cuánto tarda `descartar` (0).
+// CVDD_SIEMBRA_LENTA=<journey>=<ms>: el `crear` de ese journey tarda esos ms en vez de CVDD_SIEMBRA_MS.
 // CVDD_SIEMBRA_COLGAR=<journey>: el `crear` de ese journey no vuelve nunca (como un backend colgado) y deja un
 // temporizador vivo, igual que un socket abierto: solo una señal lo saca del paso.
 import { appendFileSync } from 'node:fs';
@@ -20,7 +21,8 @@ export function crearAdaptador({ env = process.env } = {}) {
         setInterval(() => {}, 1 << 30);
         return new Promise(() => {});
       }
-      await dormir(Number(env.CVDD_SIEMBRA_MS ?? 600));
+      const [lento, msLento] = (env.CVDD_SIEMBRA_LENTA ?? '').split('=');
+      await dormir(Number(lento === journey.id ? msLento : (env.CVDD_SIEMBRA_MS ?? 600)));
       const id = `${journey.id}-${++n}`;
       log(`CREAR ${id}`);
       return { id, acceso: `http://127.0.0.1:9/?espacio=${id}` };

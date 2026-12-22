@@ -461,3 +461,20 @@ test('S9: una letra no ASCII sin descomponer corta la palabra de producción (co
   for (const n of ['prodø', 'prod名', 'liveł', 'øprod', 'produccionæ']) assert.equal(pareceProduccion(n), true, n);
   for (const n of ['staging', 'prüfung', 'ensayo', 'qa-ø', 'product', 'prodeu']) assert.equal(pareceProduccion(n), false, n);
 });
+
+// T2e: se quitan todos los caracteres de formato Unicode (\p{Cf}: U+00AD, U+180E, U+2061… además de los de ancho cero);
+// lo que no es una palabra de producción entera sigue aceptado.
+test('T2e: pareceProduccion y entornos_validacion rechazan variantes con caracteres de formato invisibles, NFKC y separadores', () => {
+  const produccion = [
+    '\u{1d429}\u{1d42b}\u{1d428}\u{1d41d}', 'pr‌od', 'pr‍od', 'pr⁠od', 'PROD_1', 'live.2', 'pro­d', 'pr᠎od', 'pr⁡od',
+    'li­ve', 'prod­1', '­prod', 'prod­', 'pr‮od', 'pr\u{e0041}od',
+  ];
+  for (const valor of produccion) {
+    assert.equal(pareceProduccion(valor), true, JSON.stringify(valor));
+    assert.match(leerEntornosValidacion([valor]).problema ?? '', /no puede incluir producción/, JSON.stringify(valor));
+  }
+  for (const valor of ['reproduction', 'livestream', 'product', 'prodeu', 'staging', 'uat­-2']) {
+    assert.equal(pareceProduccion(valor), false, JSON.stringify(valor));
+    assert.ok(leerEntornosValidacion([valor]).lista, JSON.stringify(valor));
+  }
+});

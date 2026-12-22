@@ -11,8 +11,8 @@
 // siembra, SIGTERM y SIGHUP (un supervisor que para el proceso y poco después lo mata) abandonan al instante: dejan de
 // esperar la creación en curso, descartan lo ya creado y avisan de la creación que no se pudo confirmar. SIGINT espera
 // una vez (la primera señal espera a que termine la creación en curso; una segunda, la que sea, abandona). Cada
-// creación tiene un tiempo máximo (120 s; `--max-segundos-crear` o CVDD_CREAR_MAX_S): pasado, se trata igual que una
-// creación abandonada. Si la entrada no es una terminal (CI, `< /dev/null`), cerrarla no termina la sesión: se espera
+// creación tiene un tiempo máximo (120 s; `--max-segundos-crear` o CVDD_CREAR_MAX_S, mínimo 0.001 s): pasado, se trata
+// igual que una creación abandonada. Si la entrada no es una terminal (CI, `< /dev/null`), cerrarla no termina la sesión: se espera
 // una señal. La sesión tiene un tiempo máximo (4 h; `--max-horas` o CVDD_SESION_MAX_H): al vencer descarta todo y sale
 // con 0. Si la salida estándar se cierra (EPIPE), también después de los enlaces, descarta todo y sale con 1, sin traza.
 // Sale con 0 si todo bien, 1 si no hay nada que ofrecer o algo falló, 2 por uso incorrecto. Sin dependencias.
@@ -145,7 +145,9 @@ export function formatearPreparacion(p, enlaces) {
 // `sinConfirmar` (el id de la misión cuya creación no volvió): ese espacio, si llegó a existir, no se puede descartar.
 // `maxSegundosCrear` (número, 120 si no se dice): si una creación no vuelve en ese tiempo se la trata como abandonada
 // (mismo efecto que `abandonar`), y la SesionInterrumpida lleva `agotado` (los segundos que se esperó).
-// Si una creación abandonada vuelve más tarde mientras se descartan los espacios, ese espacio también se descarta.
+// Si una creación abandonada vuelve más tarde mientras se descartan los espacios, ese espacio también se descarta y la
+// SesionInterrumpida lo dice en `tardioDescartado` (true: ya no hay nada que revisar a mano; `sinConfirmar` sigue
+// siendo la misión).
 // `alDescartar` (función): se llama justo antes de empezar a descartar lo creado, cuando la siembra falla o se corta.
 export class SesionInterrumpida extends Error {
   constructor(descartados = 0, sinConfirmar = null, agotado = null) {
@@ -154,6 +156,7 @@ export class SesionInterrumpida extends Error {
     this.descartados = descartados;
     this.sinConfirmar = sinConfirmar;
     this.agotado = agotado;
+    this.tardioDescartado = false;
   }
 }
 
@@ -199,6 +202,9 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
   const journeys = new Map(cargarJourneys(raiz, config).filter((e) => e.journey).map((e) => [e.journey.id, e.journey]));
   const creados = [];
   const enlaces = [];
+  // La creación abandonada que vuelve tarde: su id solo se toma si todavía hay un descarte en marcha que lo recoja.
+  let tardio = null; // { id, descartado }
+  let descarteCerrado = false;
   const descartar = async () => {
     const errores = [];
     let descartados = 0;
@@ -207,10 +213,12 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
       try {
         await adaptador.descartar(id);
         descartados++;
+        if (tardio?.id === id) tardio.descartado = true;
       } catch (e) {
         errores.push(`no se pudo descartar el espacio ${id}: ${e.message}`);
       }
     }
+    descarteCerrado = true;
     return { descartados, errores };
   };
 
@@ -222,7 +230,11 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
       const espacio = await hastaAbandono(pendiente, abandonar, Math.round(maxCrear * 1000));
       if (espacio === ABANDONADA || espacio === AGOTADA) {
         // Si vuelve tarde, mientras se descarta lo demás, también se descarta; si no, queda dicho que puede existir.
-        pendiente.then((tarde) => { if (tarde?.id !== undefined) creados.push(tarde.id); }, () => {});
+        pendiente.then((tarde) => {
+          if (tarde?.id === undefined || descarteCerrado) return;
+          tardio = { id: tarde.id, descartado: false };
+          creados.push(tarde.id);
+        }, () => {});
         throw new SesionInterrumpida(0, m.id, espacio === AGOTADA ? maxCrear : null);
       }
       creados.push(espacio.id);
@@ -238,7 +250,10 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
     alDescartar?.();
     const { descartados, errores } = await descartar();
     for (const x of errores) console.warn(`CVDD: ${x}`);
-    if (e instanceof SesionInterrumpida) e.descartados = descartados;
+    if (e instanceof SesionInterrumpida) {
+      e.descartados = descartados;
+      e.tardioDescartado = tardio?.descartado === true;
+    }
     throw e;
   }
   return { preparacion, enlaces, descartar };
@@ -251,7 +266,7 @@ const USO = `Uso:
   mision.mjs sesion [carpeta] [--journey J-NN]... [--max-horas H] [--max-segundos-crear S] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
   --max-horas H: tiempo máximo de la sesión, en horas (4 si no se dice; también CVDD_SESION_MAX_H). Puede llevar decimales.
   --max-segundos-crear S: tiempo máximo de cada creación de un espacio de prueba, en segundos (120 si no se dice; también
-    CVDD_CREAR_MAX_S). Puede llevar decimales. Pasado ese tiempo se deja de esperar esa creación, se descarta lo ya creado y se sale con 1.
+    CVDD_CREAR_MAX_S). Puede llevar decimales; mínimo 0.001. Pasado ese tiempo se deja de esperar esa creación, se descarta lo ya creado y se sale con 1.
 `;
 
 // Tope de `--max-horas`: un temporizador de Node no pasa de 2^31-1 ms (596 h); más allá se dispararía enseguida.
@@ -274,16 +289,18 @@ export function maxHorasSesion({ opcion, env = process.env } = {}) {
 // Tope de `--max-segundos-crear`: el mismo límite del temporizador de Node (2^31-1 ms).
 const MAX_SEGUNDOS_CREAR_TOPE = Math.floor((2 ** 31 - 1) / 1000);
 export const MAX_SEGUNDOS_CREAR_PREDETERMINADO = 120;
+const MAX_SEGUNDOS_CREAR_MINIMO = 0.001;
 
 // Tiempo máximo de cada creación, en segundos: la opción `--max-segundos-crear`, si no CVDD_CREAR_MAX_S, si no 120. Un
-// número decimal simple mayor que 0 y hasta 2147483; si no sirve lanza un error de una línea (uso incorrecto).
+// número decimal simple de 0.001 o más (un temporizador no distingue menos de 1 ms) y hasta 2147483; si no sirve lanza
+// un error de una línea (uso incorrecto).
 export function maxSegundosCrear({ opcion, env = process.env } = {}) {
   const dado = opcion !== undefined ? { valor: opcion, origen: '--max-segundos-crear' } : env.CVDD_CREAR_MAX_S?.trim() ? { valor: env.CVDD_CREAR_MAX_S, origen: 'CVDD_CREAR_MAX_S' } : null;
   if (!dado) return MAX_SEGUNDOS_CREAR_PREDETERMINADO;
   const texto = String(dado.valor).trim();
   const segundos = /^(\d+\.?\d*|\.\d+)$/.test(texto) ? Number(texto) : NaN;
-  if (!(segundos > 0 && segundos <= MAX_SEGUNDOS_CREAR_TOPE)) {
-    throw new Error(`${dado.origen} «${dado.valor}» no es válido: tiene que ser un número de segundos mayor que 0 y hasta ${MAX_SEGUNDOS_CREAR_TOPE} (puede llevar decimales, por ejemplo 0.5).`);
+  if (!(segundos >= MAX_SEGUNDOS_CREAR_MINIMO && segundos <= MAX_SEGUNDOS_CREAR_TOPE)) {
+    throw new Error(`${dado.origen} «${dado.valor}» no es válido: tiene que ser un número de segundos de ${MAX_SEGUNDOS_CREAR_MINIMO} o más y hasta ${MAX_SEGUNDOS_CREAR_TOPE} (puede llevar decimales, por ejemplo 0.5).`);
   }
   return segundos;
 }
@@ -394,7 +411,14 @@ async function principal(argv) {
     sesion = await abrirSesion({ raiz, ids: a.ids, signal: control.signal, abandonar: abandono.signal, maxSegundosCrear: maxCrear, alDescartar: () => { fase = 'descartando'; }, ...opciones });
   } catch (e) {
     fase = 'descartando';
-    if (e instanceof SesionInterrumpida && e.agotado !== null) {
+    if (e instanceof SesionInterrumpida && e.sinConfirmar && e.tardioDescartado) {
+      // La creación abandonada volvió tarde, mientras se descartaba, y se descartó con el resto: no queda nada por revisar.
+      forzarSalida = true;
+      const causa = e.agotado !== null ? `La creación de la misión ${e.sinConfirmar} no respondió en ${e.agotado} s` : `Se dejó de esperar (${abandonoPor})`;
+      const motivo = e.agotado !== null ? 'su creación volvió tarde y también se descartó' : 'su creación estaba en curso, volvió tarde y también se descartó';
+      const cual = e.agotado !== null ? 'esa misión' : `la misión ${e.sinConfirmar}`;
+      process.stderr.write(`${causa}: ${descartaron(e.descartados)}, incluido el de ${cual}: ${motivo}. No hay nada que revisar a mano.\n`);
+    } else if (e instanceof SesionInterrumpida && e.agotado !== null) {
       // La creación no respondió a tiempo: igual que una abandonada, puede existir y no se puede descartar.
       forzarSalida = true;
       process.stderr.write(`La creación de la misión ${e.sinConfirmar} no respondió en ${e.agotado} s: ${descartaron(e.descartados)}, pero puede haber quedado un espacio de prueba de esa misión sin descartar. Revisalo y borralo a mano en el entorno de pruebas.\n`);

@@ -190,7 +190,9 @@ telemetria:
   números: se corta en todo lo que no sea letra o número y también entre una letra y un número, así que
   `production-eu`, `prod-eu`, `live-eu`, `prod_us`, `PRODUCTION_EU`, `pre-prod`, `prod1`, `live2`, `prd1`,
   `production2` y `eu-production1` parecen producción. Antes de cortar se normaliza con NFKC (`ｐｒｏｄ` en ancho
-  completo es `prod`) y se quitan los caracteres de ancho cero (U+200B–U+200D, U+2060, U+FEFF: `pr` + U+200B + `od` es `prod`).
+  completo es `prod`) y se quitan todos los caracteres de formato de Unicode (categoría `Cf`: los de ancho cero
+  U+200B–U+200D, U+2060 y U+FEFF, y también U+00AD —guion blando—, U+180E, U+2061, las marcas de dirección y las
+  etiquetas: `pr` + U+200B + `od` y `pro` + U+00AD + `d` son `prod`).
   **Límites:** una palabra de producción pegada a otra palabra (`prodeu`, `liveeu`) no se detecta, porque no se puede
   cortar sin falsos positivos (`product`, `olive`, `delivery`), y tampoco los parecidos de otro alfabeto (una `р`
   cirílica): la lista de `entornos_validacion` no debe tener nombres así. Es la misma regla que usa el build
@@ -614,15 +616,20 @@ La sesión descarta los espacios al terminar, y termina así:
   creación de la misión J-02 estaba en curso y no se pudo confirmar: puede haber quedado un espacio de prueba sin
   descartar. Revisalo y borralo a mano en el entorno de pruebas.` Con `SIGINT`, una **segunda señal** (la que sea)
   hace lo mismo. Ese espacio nunca devolvió su id, así que CVDD no lo puede descartar: hay que revisarlo a mano (si
-  la creación vuelve mientras se descarta, también se descarta). Una vez entregados los enlaces, las tres señales
+  la creación vuelve mientras se descarta, también se descarta, y entonces el aviso lo dice y no pide revisar nada:
+  `Se dejó de esperar (SIGTERM): se descartaron 2 espacios de prueba, incluido el de la misión J-02: su creación
+  estaba en curso, volvió tarde y también se descartó. No hay nada que revisar a mano.`). Una vez entregados los enlaces, las tres señales
   hacen lo mismo: descartan y salen con 0.
 - Cada creación tiene un **tiempo máximo**: 120 segundos por defecto, o el de `--max-segundos-crear S` o de la
-  variable `CVDD_CREAR_MAX_S` (un número de segundos mayor que 0 y hasta 2147483, con decimales si hace falta:
+  variable `CVDD_CREAR_MAX_S` (un número de segundos de 0.001 o más —el mínimo, 1 ms— y hasta 2147483, con decimales si hace falta:
   `--max-segundos-crear 30`; la opción manda sobre la variable). Si el `crear` no vuelve a tiempo se trata como una
   creación abandonada: se descartan los espacios ya creados, sale con 1 y avisa: `La creación de la misión J-02 no
   respondió en 120 s: se descartó 1 espacio de prueba, pero puede haber quedado un espacio de prueba de esa misión
-  sin descartar. Revisalo y borralo a mano en el entorno de pruebas.` Un valor inválido es un error de uso (sale con
-  2 antes de crear nada) y la opción no existe en `preparar`.
+  sin descartar. Revisalo y borralo a mano en el entorno de pruebas.` Si esa creación vuelve mientras se descartan los
+  demás espacios, también se descarta y el aviso es `La creación de la misión J-02 no respondió en 120 s: se
+  descartaron 2 espacios de prueba, incluido el de esa misión: su creación volvió tarde y también se descartó. No hay
+  nada que revisar a mano.` Un valor inválido (también uno menor que 0.001) es un error de uso (sale con 2 antes de
+  crear nada) y la opción no existe en `preparar`.
 - Una señal mientras se descarta de verdad no corta el descarte: se avisa (`Ya se están descartando los espacios de
   prueba: esperá a que termine.`) y se sigue.
 - La sesión tiene un **tiempo máximo**: 4 horas por defecto, o el de `--max-horas H` o de la variable
@@ -653,7 +660,7 @@ quede fuera del bundle:
 `validacion` se compila solo cuando el nombre del entorno del build (el `mode` de Vite, o `--para` en la receta
 genérica) está en la lista, sin importar mayúsculas ni espacios. No hay una lista de nombres de producción que se
 pueda olvidar: `prod`, `Production`, `produccion`, `prd`, `live`, `production-eu`, `prod-eu`, `live-eu`, `prod_us`,
-`PRODUCTION_EU`, `producción` (NFC o NFD), `prod1`, `live2`, `prd1`, `production2`, `ｐｒｏｄ` (ancho completo), `prod` con un carácter de ancho cero en el medio, un nombre vacío o uno desconocido (`beta`) se rechazan igual; si es un entorno de pruebas, se agrega a `entornos_validacion`. La regla normaliza con NFKC, quita los caracteres de ancho cero y corta el nombre en palabras (en lo que no es letra o número y entre letra y número); **una palabra de producción pegada a otra palabra** (`prodeu`, `liveeu`) **no se detecta** —no se puede cortar sin falsos positivos como `product` u `olive`—, ni tampoco los parecidos de otro alfabeto (cirílico): la lista de `entornos_validacion` no debe tener nombres así, y la lista de entornos de pruebas es la defensa principal. Es la
+`PRODUCTION_EU`, `producción` (NFC o NFD), `prod1`, `live2`, `prd1`, `production2`, `ｐｒｏｄ` (ancho completo), `prod` con un carácter de ancho cero o un guion blando (U+00AD) en el medio, un nombre vacío o uno desconocido (`beta`) se rechazan igual; si es un entorno de pruebas, se agrega a `entornos_validacion`. La regla normaliza con NFKC, quita los caracteres de formato (`Cf`: ancho cero, U+00AD, U+180E, U+2061…) y corta el nombre en palabras (en lo que no es letra o número y entre letra y número); **una palabra de producción pegada a otra palabra** (`prodeu`, `liveeu`) **no se detecta** —no se puede cortar sin falsos positivos como `product` u `olive`—, ni tampoco los parecidos de otro alfabeto (cirílico): la lista de `entornos_validacion` no debe tener nombres así, y la lista de entornos de pruebas es la defensa principal. Es la
 misma regla (`scripts/bundle/modo.mjs`) para el plugin de Vite y para la receta genérica, y la misma definición de
 «parece producción» (`pareceProduccion`, `scripts/lib/journey.mjs`) que valida `entornos_validacion`. `ayuda` y `off` no miran
 el nombre. Un build de `validacion` además necesita el id del build (`CVDD_BUILD` o el commit de git, sección 7.1).

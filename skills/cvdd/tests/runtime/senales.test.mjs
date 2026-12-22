@@ -279,14 +279,17 @@ test('máximo de la sesión: un valor inválido es un error de uso (2) antes de 
 });
 
 // S9: cada creación tiene un tiempo máximo (120 s por defecto); pasado, se trata como una creación abandonada.
-test('tiempo máximo de la creación: sin opción ni variable son 120 s; solo vale un número de segundos mayor que 0', () => {
+test('tiempo máximo de la creación: sin opción ni variable son 120 s; solo vale un número de segundos de 0.001 o más', () => {
   assert.equal(maxSegundosCrear({ env: {} }), 120);
   assert.equal(maxSegundosCrear({ env: { CVDD_CREAR_MAX_S: '' } }), 120);
   assert.equal(maxSegundosCrear({ env: { CVDD_CREAR_MAX_S: ' 30 ' } }), 30);
   assert.equal(maxSegundosCrear({ opcion: '0.5', env: { CVDD_CREAR_MAX_S: '2' } }), 0.5);
-  for (const malo of ['0', '-1', 'abc', '', ' ', '1e3', 'Infinity', 'NaN', '0x10', '2147484', '1,5', '2 s']) {
-    assert.throws(() => maxSegundosCrear({ opcion: malo, env: {} }), /--max-segundos-crear «.*» no es válido: tiene que ser un número de segundos mayor que 0 y hasta 2147483 \(puede llevar decimales, por ejemplo 0\.5\)/, JSON.stringify(malo));
-    if (malo.trim() !== '') assert.throws(() => maxSegundosCrear({ env: { CVDD_CREAR_MAX_S: malo } }), /CVDD_CREAR_MAX_S «.*» no es válido: tiene que ser un número de segundos mayor que 0 y hasta 2147483/, JSON.stringify(malo));
+  assert.equal(maxSegundosCrear({ opcion: '0.001', env: {} }), 0.001, 'el mínimo vale');
+  assert.equal(maxSegundosCrear({ env: { CVDD_CREAR_MAX_S: '.001' } }), 0.001);
+  // Menos de 1 ms se redondearía a 0 ms (vencería al instante): se rechaza como cualquier valor inválido.
+  for (const malo of ['0', '-1', '0.0001', '0.0009', '.0005', '0.00099', '0.000000001', 'abc', '', ' ', '1e3', 'Infinity', 'NaN', '0x10', '2147484', '1,5', '2 s']) {
+    assert.throws(() => maxSegundosCrear({ opcion: malo, env: {} }), /--max-segundos-crear «.*» no es válido: tiene que ser un número de segundos de 0\.001 o más y hasta 2147483 \(puede llevar decimales, por ejemplo 0\.5\)/, JSON.stringify(malo));
+    if (malo.trim() !== '') assert.throws(() => maxSegundosCrear({ env: { CVDD_CREAR_MAX_S: malo } }), /CVDD_CREAR_MAX_S «.*» no es válido: tiene que ser un número de segundos de 0\.001 o más y hasta 2147483/, JSON.stringify(malo));
   }
 });
 
@@ -296,6 +299,8 @@ test('tiempo máximo de la creación: un valor inválido es un error de uso (2) 
     [['sesion', p.raiz, '--max-segundos-crear', '0'], {}, /^--max-segundos-crear «0» no es válido/],
     [['sesion', p.raiz, '--max-segundos-crear', 'abc'], {}, /^--max-segundos-crear «abc» no es válido/],
     [['sesion', p.raiz, '--max-segundos-crear', '-5'], {}, /^--max-segundos-crear «-5» no es válido/],
+    [['sesion', p.raiz, '--max-segundos-crear', '0.0001'], {}, /^--max-segundos-crear «0\.0001» no es válido: tiene que ser un número de segundos de 0\.001 o más/],
+    [['sesion', p.raiz], { CVDD_CREAR_MAX_S: '0.0004' }, /^CVDD_CREAR_MAX_S «0\.0004» no es válido: tiene que ser un número de segundos de 0\.001 o más/],
     [['sesion', p.raiz, '--max-segundos-crear'], {}, /^Uso:/],
     [['sesion', p.raiz], { CVDD_CREAR_MAX_S: '-3' }, /^CVDD_CREAR_MAX_S «-3» no es válido/],
     [['sesion', p.raiz], { CVDD_CREAR_MAX_S: 'abc' }, /^CVDD_CREAR_MAX_S «abc» no es válido/],
@@ -342,6 +347,68 @@ test('tiempo máximo de la creación: una creación lenta que supera el máximo 
   bien.hijo.kill('SIGTERM');
   assert.equal((await bien.cierre).codigo, 0, bien.error);
 });
+
+// T2e (1): una creación abandonada o vencida que vuelve tarde mientras se descartan los demás espacios también se
+// descarta: el aviso lo dice y ya no manda a revisar a mano.
+test('T2e: SIGTERM con la creación en curso que vuelve durante el descarte: se descarta también y el aviso no pide revisar a mano', async () => {
+  const p = proyecto();
+  const r = lanzar(p, { extra: { CVDD_SIEMBRA_MS: '900', CVDD_DESCARTE_MS: '1500' } });
+  await esperar(() => p.lineas().includes('CREANDO J-02'), 'J-02 en curso');
+  r.hijo.kill('SIGTERM');
+  const { codigo, senal } = await r.cierre;
+  assert.equal(senal, null);
+  assert.equal(codigo, 1, r.error);
+  const lineas = p.lineas();
+  assert.deepEqual(lineas.filter((l) => /^(CREAR|DESCARTAR) /.test(l)), ['CREAR J-01-1', 'CREAR J-02-2', 'DESCARTAR J-01-1', 'DESCARTAR J-02-2'], lineas.join('\n'));
+  assert.equal(r.error, 'Se dejó de esperar (SIGTERM): se descartaron 2 espacios de prueba, incluido el de la misión J-02: su creación estaba en curso, volvió tarde y también se descartó. No hay nada que revisar a mano.\n');
+  assert.equal(r.error.includes('Revisalo'), false);
+  assert.equal(r.salida.includes('http://'), false, 'no se entregó ningún enlace');
+});
+
+test('T2e: una creación vencida por el tiempo máximo que vuelve durante el descarte se descarta y el aviso no pide revisar a mano', async () => {
+  const p = proyecto();
+  const r = lanzar(p, { args: ['--max-segundos-crear', '0.4'], extra: { CVDD_SIEMBRA_MS: '100', CVDD_SIEMBRA_LENTA: 'J-02=900', CVDD_DESCARTE_MS: '1200' } });
+  const { codigo, senal } = await r.cierre;
+  assert.equal(senal, null);
+  assert.equal(codigo, 1, r.error);
+  assert.deepEqual(p.lineas().filter((l) => /^(CREAR|DESCARTAR) /.test(l)), ['CREAR J-01-1', 'CREAR J-02-2', 'DESCARTAR J-01-1', 'DESCARTAR J-02-2'], p.lineas().join('\n'));
+  assert.equal(r.error, 'La creación de la misión J-02 no respondió en 0.4 s: se descartaron 2 espacios de prueba, incluido el de esa misión: su creación volvió tarde y también se descartó. No hay nada que revisar a mano.\n');
+});
+
+test('T2e: si la creación no vuelve antes de que termine el descarte, el aviso sigue pidiendo revisar a mano', async () => {
+  const p = proyecto();
+  // J-02 tardaría 3000 ms: el descarte de J-01 (sin demora) termina mucho antes y el proceso sale sin que vuelva.
+  const r = lanzar(p, { extra: { CVDD_SIEMBRA_MS: '100', CVDD_SIEMBRA_LENTA: 'J-02=3000' } });
+  await esperar(() => p.lineas().includes('CREANDO J-02'), 'J-02 en curso');
+  r.hijo.kill('SIGTERM');
+  assert.equal((await r.cierre).codigo, 1, r.error);
+  assert.equal(r.error, 'Se dejó de esperar (SIGTERM): se descartó 1 espacio de prueba, pero la creación de la misión J-02 estaba en curso y no se pudo confirmar: puede haber quedado un espacio de prueba sin descartar. Revisalo y borralo a mano en el entorno de pruebas.\n');
+});
+
+// T2e (4): `docker stop` y parecidos: una SIGTERM y, a los 2 s, SIGKILL. A los 100, 500 y 900 ms (con una creación de
+// 600 ms por espacio: durante la primera creación, justo antes de terminarla y con la segunda en curso), el proceso
+// sale solo antes del SIGKILL y todo lo que se creó está descartado.
+for (const demora of [100, 500, 900]) {
+  test(`T2e: estilo docker stop (SIGTERM a los ${demora} ms, SIGKILL a los 2 s): sale solo con 1 y no deja espacios creados sin descartar`, async () => {
+    const p = proyecto();
+    const r = lanzar(p);
+    await pausa(demora);
+    r.hijo.kill('SIGTERM');
+    const kill = setTimeout(() => r.hijo.kill('SIGKILL'), 2000);
+    const t0 = Date.now();
+    const { codigo, senal } = await r.cierre;
+    clearTimeout(kill);
+    const lineas = p.lineas();
+    const contexto = `salió a los ${Date.now() - t0} ms tras SIGTERM (exit ${codigo}, señal ${senal}):\n${lineas.join('\n')}\n${r.error}`;
+    assert.equal(senal, null, contexto);
+    assert.ok(Date.now() - t0 < 1900, contexto);
+    assert.equal(codigo, 1, contexto);
+    const creados = lineas.filter((l) => l.startsWith('CREAR ')).map((l) => l.slice(6));
+    const descartados = lineas.filter((l) => l.startsWith('DESCARTAR ')).map((l) => l.slice(10));
+    assert.deepEqual([...descartados].sort(), [...creados].sort(), contexto);
+    assert.equal(r.salida.includes('http://'), false, contexto);
+  });
+}
 
 // Barrido de tiempos: una señal en cualquier momento (antes de que el proceso las atienda, a mitad de la siembra, con la
 // sesión abierta) no deja ningún espacio sin descartar. Alterna la entrada entre un pipe y /dev/null.
