@@ -13,12 +13,20 @@ export function dirCorridas(raiz, env = process.env) {
   return dado ? resolve(dado) : join(raiz, 'test-results', 'cvdd');
 }
 
-export function registrarCorrida({ dir, journey, huella, build, resultado, fecha = new Date().toISOString() }) {
+// `pasos` (opcional): lo que tardó cada paso del journey en esta corrida, [{ ancla, ms }] en orden. Es la referencia de tiempo del informe
+// de fricción (docs/cvdd.md §10, hasta que haya misiones). Solo se guardan tiempos válidos (ancla de texto, milisegundos de 0 en adelante),
+// enteros; si no queda ninguno el campo no aparece y el registro es el de siempre.
+const pasosValidos = (pasos) => (Array.isArray(pasos) ? pasos : [])
+  .filter((p) => p !== null && typeof p === 'object' && typeof p.ancla === 'string' && Number.isFinite(p.ms) && p.ms >= 0)
+  .map((p) => ({ ancla: p.ancla, ms: Math.round(p.ms) }));
+
+export function registrarCorrida({ dir, journey, huella, build, resultado, fecha = new Date().toISOString(), pasos }) {
   if (typeof journey !== 'string' || !RE_ID_JOURNEY.test(journey)) throw new Error(`«${journey}» no es un id de journey (J-NN)`);
   mkdirSync(dir, { recursive: true });
   const ruta = join(dir, `${journey}.json`);
   const temporal = `${ruta}.${process.pid}.tmp`;
-  writeFileSync(temporal, `${JSON.stringify({ cvdd: 1, journey, build: build ?? null, huella, resultado, fecha }, null, 2)}\n`);
+  const tiempos = pasosValidos(pasos);
+  writeFileSync(temporal, `${JSON.stringify({ cvdd: 1, journey, build: build ?? null, huella, resultado, fecha, ...(tiempos.length ? { pasos: tiempos } : {}) }, null, 2)}\n`);
   renameSync(temporal, ruta);
   return ruta;
 }

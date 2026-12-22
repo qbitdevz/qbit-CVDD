@@ -29,6 +29,8 @@ const rutaSiembra = process.env.CVDD_SIEMBRA ? resolve(process.env.CVDD_SIEMBRA)
 const build = idBuild({ raiz });
 const dirDeCorridas = dirCorridas(raiz);
 const corridas = new Map(); // journey id → journey (el título de un test es solo para leer, no identifica nada)
+// Lo que tardó cada paso de la corrida (journey id → [{ ancla, ms }]): la referencia de tiempo del informe de fricción (docs/cvdd.md §10).
+const tiempos = new Map();
 test.afterEach(async ({}, testInfo) => {
   const id = testInfo.annotations.find((a) => a.type === 'journey')?.description;
   const journey = id === undefined ? undefined : corridas.get(id);
@@ -36,7 +38,9 @@ test.afterEach(async ({}, testInfo) => {
   registrarCorrida({
     dir: dirDeCorridas, journey: journey.id, huella: huellaJourney(journey), build,
     resultado: testInfo.status === 'passed' ? 'passed' : (testInfo.status ?? 'failed'),
+    pasos: tiempos.get(journey.id),
   });
+  tiempos.delete(journey.id);
 });
 
 function falla(titulo, lineas, annotation = []) {
@@ -80,7 +84,10 @@ for (const entrada of entradas) {
       rutaSiembra,
       abrir: (url) => page.goto(url),
       recorrer: async () => {
+        const deLaCorrida = [];
+        tiempos.set(plan.id, deLaCorrida);
         for (const paso of plan.pasos) {
+          const inicioPaso = Date.now();
           const el = page.locator(paso.selector);
           await expect(el, mensajePaso(plan, paso, 'no se ve')).toBeVisible();
           if (paso.accion === 'click') await el.click();
@@ -91,6 +98,7 @@ for (const entrada of entradas) {
             else throw new Error(mensajePaso(plan, paso, `el evento cambio no aplica a <${etiqueta}>:`));
           }
           // `visible`: the visibility assertion above is the step.
+          deLaCorrida.push({ ancla: paso.ancla, ms: Date.now() - inicioPaso });
         }
 
         for (const c of plan.comprobaciones) {

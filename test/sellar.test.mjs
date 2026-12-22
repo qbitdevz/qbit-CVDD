@@ -77,7 +77,7 @@ test('sin ID válido muestra el uso y sale con 2', () => {
   for (const args of [['sellar'], ['sellar', 'j1']]) {
     const r = cvdd(args, RAIZ);
     assert.equal(r.stdout, '');
-    assert.equal(r.stderr, 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n  cvdd informe [carpeta] [--json]\n');
+    assert.equal(r.stderr, 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n  cvdd informe [carpeta] [--json] [--eventos <archivo.json>] [--corridas <carpeta>]\n');
     assert.equal(r.code, 2);
   }
 });
@@ -142,7 +142,7 @@ test('un sello guardado con caracteres especiales de RegExp se reescribe sin rom
 test('S4: «J-1» no es un ID de journey: el uso incorrecto sale con 2 y «J-100» sí se busca', () => {
   const r = cvdd(['sellar', 'J-1', proyecto()], RAIZ);
   assert.equal(r.stdout, '');
-  assert.equal(r.stderr, 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n  cvdd informe [carpeta] [--json]\n');
+  assert.equal(r.stderr, 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n  cvdd informe [carpeta] [--json] [--eventos <archivo.json>] [--corridas <carpeta>]\n');
   assert.equal(r.code, 2);
   const s = sellar('J-100', proyecto());
   assert.equal(s.stderr, 'No encontré el journey J-100 en cvdd/journeys/.\n');

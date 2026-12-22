@@ -2,19 +2,20 @@
 // CVDD: lint y sello de journeys. Sin dependencias. Node 20+.
 //   cvdd lint [carpeta]
 //   cvdd sellar J-NN [carpeta]
-//   cvdd informe [carpeta] [--json]
+//   cvdd informe [carpeta] [--json] [--eventos <archivo.json>] [--corridas <carpeta>]
 // `lint` sale con 1 si hay errores (las advertencias no cortan). `sellar` sale con 1 si no puede sellar. `informe`
 // (docs/cvdd.md §11.1: cobertura, vencidos, resultados de las misiones y fricción) solo lee; sale con 1 si no puede leer el
-// proyecto.
+// proyecto o el archivo de `--eventos` (lo que exportó PostHog, §10: sin red, el informe no llama a ningún servicio).
 // 2 = uso incorrecto. La carpeta por defecto es la actual (la que contiene cvdd/ y bcdd/).
-import { existsSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
 import { RE_ID_JOURNEY } from './lib/journey.mjs';
+import { EventosError, leerEventos } from './lib/friccion.mjs';
 import { construirInforme, formatearInforme } from './lib/informe.mjs';
 import { formatear, lintProyecto } from './lib/lint.mjs';
 import { sellar } from './lib/sellar.mjs';
 
-const USO = 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n  cvdd informe [carpeta] [--json]\n';
+const USO = 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n  cvdd informe [carpeta] [--json] [--eventos <archivo.json>] [--corridas <carpeta>]\n';
 
 function usoIncorrecto(motivo) {
   process.stderr.write(`${motivo ? `${motivo}\n` : ''}${USO}`);
@@ -47,10 +48,32 @@ if (cmd === '-h' || cmd === '--help') {
   if (r.stderr) process.stderr.write(r.stderr);
   process.exitCode = r.codigo;
 } else if (cmd === 'informe') {
-  const json = args.includes('--json');
-  const resto = args.filter((a) => a !== '--json');
-  if (resto.length > 1 || resto[0]?.startsWith('-')) usoIncorrecto();
-  const informe = construirInforme(carpeta(resto[0]));
+  let json = false;
+  let archivoEventos;
+  let carpetaCorridas;
+  const resto = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--json') json = true;
+    else if (a === '--eventos' || a === '--corridas') {
+      const valor = args[++i];
+      if (valor === undefined || valor.startsWith('--')) usoIncorrecto();
+      if (a === '--eventos') archivoEventos = valor; else carpetaCorridas = valor;
+    } else if (a.startsWith('-')) usoIncorrecto();
+    else resto.push(a);
+  }
+  if (resto.length > 1) usoIncorrecto();
+  const dir = carpeta(resto[0]);
+  let eventos = null;
+  if (archivoEventos !== undefined) {
+    try {
+      eventos = { archivo: basename(archivoEventos), ...leerEventos(readFileSync(resolve(archivoEventos), 'utf8')) };
+    } catch (e) {
+      process.stderr.write(`✖ No se pudo leer --eventos ${archivoEventos}: ${e instanceof EventosError ? e.message : (e.code ?? e.message)}\n`);
+      process.exit(1);
+    }
+  }
+  const informe = construirInforme(dir, { eventos, corridas: carpetaCorridas === undefined ? null : resolve(carpetaCorridas) });
   process.stdout.write(json ? `${JSON.stringify(informe, null, 2)}\n` : formatearInforme(informe));
   process.exitCode = informe.proyecto ? 0 : 1;
 } else if (cmd === undefined) {
