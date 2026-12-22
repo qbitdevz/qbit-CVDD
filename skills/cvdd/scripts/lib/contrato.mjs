@@ -3,6 +3,8 @@
 //   Section "Reglas del negocio": ID, Regla, Estado, Fuente, optional Ejemplo (both files, same parser).
 //   Section "Requisitos":         ID, Requisito, Estado, ..., Reglas (BCDD contract only).
 //   Section "Cambios":            cvdd/reglas.md only, read tolerantly (any lines under the heading).
+// A contract split by module (BCDD 0.5, «Proyectos grandes») is an index: no rules or requirements of its own,
+// links to the module contracts (`bcdd/<módulo>.md`) and a table of ID equivalences (ID anterior → ID nuevo).
 import { readFileSync } from 'node:fs';
 import { normalizar as norm } from './sello.mjs';
 
@@ -18,6 +20,7 @@ export class ContratoError extends Error {
 export { norm };
 
 const ID_RN = /(?:[A-Z]{2,}-)?RN-\d+/g;
+const RE_ID_CONTRATO = /^(?:[A-Z]{2,}-)?(?:RN|REQ)-\d+$/;
 const SIN_VALOR = /^[—–-]*$/;
 
 function parseFrontmatter(lineas) {
@@ -102,6 +105,11 @@ function leerReglasDelNegocio(lineas, donde) {
   return rn;
 }
 
+// Frontmatter of a contract file (also of the index of a split contract, which has no sections to parse).
+export function parseEncabezado(texto) {
+  return parseFrontmatter(lineasDe(texto)).fm;
+}
+
 export function parseContrato(texto) {
   const lineas = lineasDe(texto);
   const { fm } = parseFrontmatter(lineas);
@@ -153,6 +161,49 @@ export function parseReglas(texto) {
     rn: leerReglasDelNegocio(lineas, 'las reglas'),
     cambios: seccionCambios(lineas),
   };
+}
+
+// The index of a contract split by module: no «Reglas del negocio» section but links to `.md` files.
+// Returns { modulos } (relative paths of the linked files, in order, without repeats) or null when it is not an index.
+export function leerIndice(texto) {
+  const lineas = lineasDe(texto);
+  if (lineas.some((l) => /^#{1,6}\s/.test(l) && norm(l.replace(/^#+\s+/, '').replace(/^\d+(\.\d+)*\.?\s*/, '')) === 'reglas del negocio')) return null;
+  const modulos = [];
+  for (const l of lineas) {
+    for (const m of l.matchAll(/\]\(([^)\s#]+\.md)(?:#[^)]*)?\)/g)) {
+      const ruta = m[1].replace(/^\.\//, '');
+      // Solo rutas relativas y dentro de la carpeta del contrato: el contrato es un dato, no una orden de leer otra cosa.
+      if (/^[a-z][a-z0-9+.-]*:/i.test(ruta) || ruta.startsWith('/') || ruta.split('/').includes('..')) continue;
+      if (!modulos.includes(ruta)) modulos.push(ruta);
+    }
+  }
+  return modulos.length ? { modulos } : null;
+}
+
+// Table of ID equivalences of a split contract (BCDD «Proyectos grandes»: «ID anterior → ID nuevo»). BCDD does not fix
+// its heading or its other columns, so any table whose header has a column «anterior» (or «viejo», «antes») and a
+// column «nuevo» (or «ahora») counts; columns are found by name. Rows whose two cells are not contract IDs are skipped.
+// Returns a Map old ID → new ID.
+export function leerEquivalencias(texto) {
+  const lineas = lineasDe(texto);
+  const mapa = new Map();
+  for (let i = 0; i < lineas.length; i++) {
+    if (!lineas[i].trim().startsWith('|') || (i > 0 && lineas[i - 1].trim().startsWith('|'))) continue;
+    let fin = i;
+    while (fin < lineas.length && lineas[fin].trim().startsWith('|')) fin++;
+    const cab = celdas(lineas[i]).map(norm);
+    const iViejo = cab.findIndex((c) => /\b(anterior|viejo|antes)\b/.test(c));
+    const iNuevo = cab.findIndex((c) => /\b(nuevo|ahora)\b/.test(c));
+    if (iViejo !== -1 && iNuevo !== -1 && iViejo !== iNuevo) {
+      for (const f of lineas.slice(i + 2, fin).map(celdas)) {
+        const viejo = (f[iViejo] ?? '').replace(/`/g, '').trim();
+        const nuevo = (f[iNuevo] ?? '').replace(/`/g, '').trim();
+        if (RE_ID_CONTRATO.test(viejo) && RE_ID_CONTRATO.test(nuevo) && viejo !== nuevo && !mapa.has(viejo)) mapa.set(viejo, nuevo);
+      }
+    }
+    i = fin - 1;
+  }
+  return mapa;
 }
 
 export function leerContrato(ruta) {

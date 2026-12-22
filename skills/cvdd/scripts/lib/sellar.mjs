@@ -1,7 +1,7 @@
 // `cvdd sellar J-NN` (docs/cvdd.md §6.2): una persona confirma que el cambio de una regla
 // fue de redacción; el sello del journey se actualiza sin tocar nada más del archivo.
 import { writeFileSync } from 'node:fs';
-import { cargarFuente } from './fuente.mjs';
+import { cargarFuente, resolverRegla } from './fuente.mjs';
 import { cargarConfig, cargarJourneys } from './journey.mjs';
 import { sellosDeRN } from './sello.mjs';
 
@@ -94,11 +94,11 @@ export function sellar(raiz, id) {
 
   const cambios = [];
   for (const rn of rns) {
-    const r = fuente.reglas.get(rn);
-    if (!r) return falla(`${id} cita ${rn}, que no existe en ${fuente.en}: no puedo sellarlo.`);
+    const res = resolverRegla(fuente, rn);
+    if (!res) return falla(`${id} cita ${rn}, que no existe en ${fuente.en}: no puedo sellarlo.`);
     const tenia = esMapa(j.sello) ? j.sello[rn] : undefined;
     if (!esMapa(tenia) || typeof tenia.regla !== 'string') return falla(`${id} no tiene sello de ${rn}: no puedo actualizarlo.`);
-    const ahora = sellosDeRN(r);
+    const ahora = sellosDeRN(res.item);
     if (tenia.regla !== ahora.regla) cambios.push({ rn, campo: 'regla', de: tenia.regla, a: ahora.regla });
     if (tenia.ejemplo !== undefined) {
       if (ahora.ejemplo === undefined) return falla(`${id}: ${rn} ya no tiene ejemplo en ${fuente.en}; sacá «ejemplo» del sello a mano.`);
