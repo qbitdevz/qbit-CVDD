@@ -1,0 +1,533 @@
+---
+cvdd: 1
+documento: Especificación CVDD (Client Validation Driven Development)
+version: 0.1
+estado: borrador
+actualizado: 2026-12-22
+depende_de: BCDD 0.5 (en implementación; formato final de columnas pendiente)
+reemplaza: "Especificación Técnica_ Metodología IVU … Gentle-AI.docx" (v1.2.1), que queda como idea original
+---
+
+# CVDD — Client Validation Driven Development
+
+> **En una frase:** CVDD es la mitad "después de construir" de BCDD. Toma las reglas y requisitos
+> acordados en `bcdd/contrato.md` y los convierte en recorridos ejecutables que sirven, a la vez, de
+> test automático, de misión de validación para el cliente y de ayuda dentro de la aplicación.
+
+## 0. Cómo leer este documento
+
+- Las secciones 1 a 3 explican qué es CVDD y cómo convive con el resto del ecosistema.
+- Las secciones 4 a 11 son la especificación: formatos, reglas y comportamiento.
+- La sección 12 es la entrega por etapas, la 13 lo pendiente y el Anexo A una prueba en papel sobre el
+  contrato de ejemplo de BCDD (Distribuidora Norte).
+- Todo lo marcado **[BCDD 0.5]** depende del formato final que publique BCDD y puede cambiar.
+
+**Sobre el nombre.** CVDD nació como IVU (Interacción, Validación y Usabilidad). Se renombró para
+seguir la forma de las otras metodologías y decir quién manda: BCDD acuerda con el cliente, CVDD hace
+que el cliente lo valide. Antes de elegirlo se descartaron nombres ya usados por otros: JDD
+(Journey-Driven), EDD (Evidence-Driven), PDD (Proof-Driven), BPDD, BVDD y VDD.
+
+## 1. Problema
+
+Con agentes de IA, construir dejó de ser lo lento. Lo lento ahora es:
+
+1. **Que el cliente compruebe** que lo construido cumple lo que acordó, sin leer documentación técnica
+   y sin depender de que "alguien dijo que probó".
+2. **Que el usuario final aprenda** a usar un sistema grande que llegó de una sola vez.
+3. **Que el equipo sepa** qué reglas siguen validadas hoy, después de cada cambio.
+
+BCDD ya resuelve el acuerdo previo: un contrato de dos minutos con problema, reglas (RN), requisitos
+(REQ), alcance y cambios. CVDD cubre lo que pasa después: comprobar ese acuerdo contra el sistema real.
+
+## 2. Qué es y qué no es CVDD
+
+**Es:**
+
+- Un formato de **journey**: un recorrido por rol que cita RN y REQ del contrato por ID.
+- Un conjunto de **ejecutores** del mismo journey: Playwright en CI, misión guiada para el cliente y
+  tour de ayuda en producción.
+- Un **registro de evidencia** de qué reglas aceptó una persona, sobre qué versión y qué build.
+- Una **skill a demanda** para el agente, con el mismo estilo que BCDD (lint, doctor, modos).
+
+**No es:**
+
+- Un reemplazo de BCDD. CVDD no define reglas ni alcance; solo los lee.
+- Un reemplazo de TDD. Los tests unitarios siguen validando el código; CVDD valida lo que ve una
+  persona.
+- Una obligación para cada tarea. Un bugfix, un refactor o un cambio técnico no pasan por CVDD.
+- Un sistema de analítica propio. La telemetría usa una herramienta existente (sección 10).
+
+## 3. Convivencia con el ecosistema
+
+### 3.1 Nombres correctos
+
+El documento original confundía las siglas. En este ecosistema:
+
+| Sigla | Significa | Relación con CVDD |
+|---|---|---|
+| **BCDD** | Business Contract Driven Development (`qbitdevz/bcdd`) | Fuente única de reglas y requisitos. CVDD la lee y nunca la escribe. |
+| **ODD** | Organic Driven Development, el flujo de trabajo del orquestador Gentle | Un bug detectado por una misión entra a ODD como tarea con un test en rojo. |
+| **RDD** | Receipt-Driven Development, la revisión nativa de Gentle AI | Sin relación directa. Los cambios de CVDD se revisan como cualquier otro código. |
+| **TDD** | Test-Driven Development | Los ejemplos de las reglas BCDD alimentan los casos de prueba. |
+
+### 3.2 Reglas de convivencia
+
+1. **CVDD nunca escribe `bcdd/contrato.md`.** Escribe solo dentro de `/cvdd`. Los cambios de alcance
+   entran por BCDD, como dice la sección 7 del contrato.
+2. **Las personas aprueban.** Ni CVDD ni el agente marcan un requisito como *Entregado* ni una regla
+   como *Acordada*. CVDD produce evidencia; una persona decide con BCDD.
+3. **CVDD es opcional.** Un proyecto puede usar BCDD sin CVDD. Un proyecto sin contrato BCDD no puede
+   usar CVDD (primero pasa por el modo Adoptar de BCDD).
+4. **CVDD no se carga siempre.** Es una skill a demanda: se activa cuando una tarea cierra un flujo de
+   negocio visible para el cliente, o cuando se pide preparar misiones, tours o informes.
+
+### 3.3 Flujo completo
+
+```mermaid
+flowchart LR
+    subgraph BCDD
+        C[contrato.md<br/>RN · REQ · Ejemplo]
+        R[Recorrido<br/>cómo probarlo]
+    end
+    subgraph CVDD
+        J[Journeys por rol]
+        L[Lint y cobertura]
+        P[Playwright en CI]
+        M[Misión del cliente]
+        T[Tour de ayuda]
+    end
+    C --> R --> J
+    C --> J
+    J --> L
+    J --> P -->|solo si pasa| M
+    J --> T
+    M -->|aprobada| A[cvdd/aceptaciones]
+    M -->|no cumple la regla| O[Tarea ODD<br/>test en rojo]
+    M -->|el cliente no está de acuerdo| F[cvdd/feedback]
+    A -.->|una persona confirma| C
+    F -.->|BCDD Actualizar| C
+```
+
+## 4. Estructura de carpetas
+
+```
+cvdd/
+├── cvdd.yaml                    configuración del proyecto (sección 4.1)
+├── journeys/
+│   └── <rol>/<journey>.yaml    un archivo por journey (sección 5)
+├── aceptaciones/
+│   └── <fecha>-<journey>.json  evidencia de misiones aprobadas (sección 8.2)
+├── feedback/
+│   └── <fecha>-<journey>.md    desacuerdos del cliente, fuente para BCDD (sección 8.3)
+└── informes/
+    └── <fecha>.md              informes generados (sección 11)
+```
+
+`aceptaciones/` y `feedback/` se versionan en git. Nunca se editan a mano después de creados: una
+corrección es un archivo nuevo que referencia al anterior.
+
+### 4.1 `cvdd.yaml`
+
+```yaml
+cvdd: 1
+contrato: bcdd/contrato.md        # ruta al contrato BCDD que rige
+roles: [vendedor, encargado, administracion]
+idioma: es
+entorno_mision: https://staging.example.com
+siembra: scripts/cvdd-siembra.mjs   # adaptador del proyecto (sección 7.2)
+telemetria:
+  proveedor: posthog               # o "ninguno"
+  consentimiento: requerido
+```
+
+## 5. Formato de journey
+
+Un journey es un recorrido de un rol que comprueba una o más reglas de un requisito.
+
+### 5.1 Campos
+
+| Campo | Obligatorio | Qué es |
+|---|---|---|
+| `id` | Sí | `J-NN`, estable; no se renumera ni se reutiliza (misma regla que los ID de BCDD). |
+| `titulo` | Sí | Qué logra la persona, en lenguaje simple. |
+| `rol` | Sí | Uno de los roles de `cvdd.yaml`. |
+| `contrato.version` | Sí | Versión del contrato con la que se escribió el journey. |
+| `contrato.req` | Sí | El REQ que este journey comprueba. |
+| `contrato.rn` | Sí | Lista de RN que el journey hace actuar. |
+| `sello` | Sí | Hash normalizado del texto de cada RN citada (y de su Ejemplo, si se usa). Ver sección 6. |
+| `datos` | Sí | Los datos de prueba que se siembran antes de empezar. |
+| `datos_origen` | Sí | `ejemplo-aprobado` si salen de la columna Ejemplo aprobada, o `propuesto-por-agente`. |
+| `pasos` | Sí | Lista ordenada de pasos (sección 5.2). |
+| `espera` | Sí | El resultado que tiene que ver la persona, en lenguaje simple. |
+| `comprobacion` | Sí | Cómo se verifica el resultado de forma automática (sección 5.3). |
+| `limites` | No | Tiempo y errores tolerados antes de marcar fricción (sección 10). |
+| `modos` | No | En qué modos se usa: `test`, `mision`, `ayuda`. Por defecto, los tres. |
+
+### 5.2 Pasos
+
+```yaml
+pasos:
+  - ancla: btn-nuevo-pedido
+    dice: "Tocá «Nuevo pedido» para empezar."
+    evento: click
+```
+
+- `ancla` es el valor del atributo `data-cvdd-id` en la pantalla. Nunca una clase CSS, un ID de
+  elemento ni una ruta del DOM.
+- `dice` es el texto que ve la persona. Máximo dos frases y 25 palabras, sin jerga (sección 9).
+- `evento` es lo que tiene que pasar para avanzar: `click`, `cambio` o `visible`.
+
+### 5.3 Comprobación
+
+La comprobación es lo que hace al journey un test y no solo un tour. Mira lo que ve la persona, no
+la base de datos:
+
+```yaml
+comprobacion:
+  - ancla: estado-pedido
+    contiene: "Esperando aprobación"
+  - ancla: lista-deposito
+    no_contiene: "Almacén Sur"
+```
+
+Se comprueba en pantalla a propósito: si la regla se cumple en la base pero la persona no lo ve, para
+el cliente no se cumple.
+
+## 6. Sello y vencimiento
+
+Cada journey guarda un sello de las reglas que cita. Si el texto de una regla cambia, el journey queda
+**vencido** y su misión tiene que repetirse.
+
+### 6.1 Cálculo del sello
+
+1. Tomar el texto de la columna *Regla* de la RN (y, por separado, el de la columna *Ejemplo* si el
+   journey la usa).
+2. Normalizar: descomponer Unicode (NFD), quitar tildes y diacríticos, pasar a minúsculas, colapsar
+   espacios y recortar extremos.
+3. Calcular SHA-256 del resultado en UTF-8 y guardar los primeros 12 caracteres hexadecimales.
+
+Así, corregir espacios, mayúsculas o tildes no vence misiones. Cambiar una palabra o un número sí.
+
+```yaml
+sello:
+  RN-02: { regla: "sha256:0d21927f8dce" }
+```
+
+### 6.2 Redacción o contenido
+
+**[BCDD 0.5]** BCDD va a marcar en la sección Cambios si un cambio de una regla es de **redacción** o
+de **contenido**:
+
+- **Contenido:** el journey queda vencido. Hay que revisarlo y repetir la misión.
+- **Redacción:** el lint informa "posible cambio de redacción". Una persona confirma con
+  `cvdd sellar J-NN`, que actualiza el sello sin vencer la misión. El agente nunca lo hace solo.
+
+### 6.3 Equivalencia de ID
+
+**[BCDD 0.5]** Cuando BCDD divide un contrato por módulo, los ID cambian (por ejemplo, `RN-02` pasa a
+`VEN-RN-02`) y BCDD publica una tabla de equivalencias. CVDD resuelve los ID viejos con esa tabla, sigue
+validando el sello y el lint propone actualizar el journey al ID nuevo.
+
+## 7. Ejecutores y entornos
+
+Un mismo journey se ejecuta de tres maneras:
+
+| Modo | Quién | Dónde | Para qué |
+|---|---|---|---|
+| `test` | Playwright | CI, en cada cambio | Que ninguna misión llegue al cliente ya rota |
+| `mision` | El cliente, guiado | Staging | Que una persona compruebe la regla y deje evidencia |
+| `ayuda` | El usuario final | Producción | Aprender la pantalla; sin comprobación ni evidencia |
+
+### 7.1 Regla de publicación
+
+Una misión solo se ofrece al cliente si su journey pasó en modo `test` sobre el mismo build. El
+cliente nunca recibe una misión que ya falla.
+
+### 7.2 Entorno de misión: backend real, datos efímeros
+
+Las misiones corren contra el **backend real** de staging. No se interceptan ni simulan respuestas de
+red: con datos simulados se valida la simulación, no el sistema.
+
+Para no ensuciar staging, cada misión usa un **tenant efímero**:
+
+1. Antes de empezar, el adaptador de siembra del proyecto (`siembra` en `cvdd.yaml`) crea un espacio
+   aislado con los `datos` del journey y devuelve cómo entrar a él.
+2. La persona hace la misión en ese espacio.
+3. Al terminar, el adaptador lo descarta.
+
+El adaptador es propio de cada proyecto porque depende de su stack. CVDD solo define su interfaz:
+`crear(journey) → { acceso, id }` y `descartar(id)`. El adaptador nunca puede ejecutarse contra
+producción: si la URL del entorno es la de producción, falla antes de crear nada.
+
+### 7.3 Activación en el build
+
+CVDD se controla con una variable **de compilación**, no de ejecución, para que el código que no se usa
+quede fuera del bundle:
+
+| `CVDD_MODO` | Qué entra en el bundle | Dónde se permite |
+|---|---|---|
+| `off` | Nada de CVDD | Cualquier entorno |
+| `ayuda` | Solo el tour de ayuda | Cualquier entorno, incluido producción |
+| `validacion` | Tours, misiones y comprobaciones | Nunca en producción: el build falla si se intenta |
+
+El código de CVDD se carga con importación dinámica detrás de esa constante. Con `CVDD_MODO=off` la
+aplicación tiene que compilar igual que sin CVDD; la verificación de la etapa v0.2 lo comprueba
+comparando los bundles.
+
+Los atributos `data-cvdd-id` sí quedan en el código de negocio. Es el único punto de contacto, y es el
+mismo patrón que `data-testid`.
+
+## 8. Resultados de una misión
+
+Una misión termina siempre en uno de tres resultados. La persona elige el resultado cuando la
+comprobación no es concluyente; si la comprobación falla, el resultado es "no cumple".
+
+### 8.1 Los tres resultados
+
+| Resultado | Qué significa | Qué hace CVDD | Qué pasa en BCDD |
+|---|---|---|---|
+| **Aprobada** | El sistema cumple la regla y la persona está de acuerdo | Escribe `cvdd/aceptaciones/<fecha>-<journey>.json` | Una persona puede pasar el REQ a *Entregado* citando esa evidencia. Si la RN estaba *Vigente*, puede pasarla a *Acordada*. |
+| **No cumple** | El sistema hace otra cosa que lo que dice la regla | Arma un reporte con el journey, los datos y lo que se vio, listo para una tarea ODD con un test de Playwright en rojo | Nada: el contrato está bien, es un bug |
+| **No es lo que quiero** | El sistema cumple la regla, pero el cliente quiere otra cosa | Escribe `cvdd/feedback/<fecha>-<journey>.md` con la cita textual | El modo Actualizar de BCDD lo lee como fuente nueva |
+
+### 8.2 Evidencia de aceptación
+
+```json
+{
+  "cvdd": 1,
+  "journey": "J-01",
+  "contrato": { "ruta": "bcdd/contrato.md", "version": 2, "req": "REQ-03", "rn": ["RN-02"] },
+  "sello": { "RN-02": { "regla": "sha256:0d21927f8dce" } },
+  "build": { "commit": "8f3c2a1", "entorno": "staging" },
+  "persona": { "nombre": "Marta Gómez", "rol": "encargado", "organizacion": "Distribuidora Norte" },
+  "fecha": "2026-04-02T15:20:00-03:00",
+  "resultado": "aprobada",
+  "comprobacion": [{ "ancla": "estado-pedido", "ok": true }]
+}
+```
+
+**[BCDD 0.5]** Al pasar un REQ a *Entregado*, BCDD registra por requisito: quién · fecha · medio,
+por ejemplo `misión CVDD J-01 · cvdd/aceptaciones/2026-04-02-J-01.json`. No se usa `aprobado_cliente`,
+que aprueba la versión entera del contrato.
+
+La evidencia es un registro interno verificable con git, no un certificado legal. Si un proyecto
+necesita valor legal, se agrega un sello de tiempo externo; queda fuera de esta versión.
+
+### 8.3 Feedback del cliente
+
+```markdown
+---
+cvdd: 1
+journey: J-01
+contrato: { version: 2, req: REQ-03, rn: [RN-02] }
+persona: Marta Gómez · encargado · Distribuidora Norte
+fecha: 2026-04-02
+---
+
+## Lo que dijo
+«Está bien que frene, pero si el pedido supera el límite por menos de $5.000 quiero que pase igual.»
+
+## Lo que vio
+El pedido de $80.000 quedó en "Esperando aprobación".
+```
+
+La cita va textual, entre comillas latinas, como en las fuentes de BCDD. CVDD no la interpreta ni
+propone la regla nueva; eso es trabajo de BCDD.
+
+## 9. Texto para personas
+
+Los campos `titulo`, `dice` y `espera` los lee alguien en su primer día de trabajo.
+
+- Máximo dos frases y 25 palabras por paso.
+- Describe acciones y consecuencias de negocio: "Al aprobarlo, el pedido pasa al depósito".
+- Sin jerga técnica. El lint rechaza, entre otras: API, endpoint, payload, backend, frontend, DOM,
+  query, schema, estado (en sentido técnico), null, token, request, response, JSON.
+- En el idioma del cliente, con la variante que usa el contrato.
+
+## 10. Telemetría de uso
+
+La telemetría es opcional y usa una herramienta existente; CVDD no construye analítica propia. La
+opción recomendada es PostHog (código abierto, autohospedable), que ya detecta clicks repetidos y
+clicks sin efecto, y arma embudos de abandono.
+
+CVDD solo agrega eventos con el contexto del journey:
+
+| Evento | Cuándo |
+|---|---|
+| `cvdd_journey_iniciado` | Empieza un tour o una misión |
+| `cvdd_paso_completado` | Se cumple el evento de un paso (incluye el tiempo del paso) |
+| `cvdd_journey_abandonado` | La persona cierra el recorrido antes del final (incluye el paso) |
+| `cvdd_mision_resultado` | Termina una misión (incluye el resultado) |
+
+Reglas:
+
+- **Consentimiento previo** del usuario, según la ley aplicable (en Argentina, Ley 25.326).
+- **Nunca** se envían valores tipeados, solo qué ancla se tocó.
+- Grabación de sesión desactivada por defecto; si se activa, con enmascarado de todos los campos.
+- El tiempo de referencia de cada paso sale de las corridas en modo `test` y de las primeras misiones,
+  no de una estimación. Un paso que tarda más del triple de su referencia, o con abandono mayor al
+  20%, se marca con fricción en el informe.
+
+## 11. La skill CVDD
+
+Skill hermana de BCDD, mismo estilo: instrucciones en español, scripts en Node sin dependencias,
+instalador de un comando.
+
+### 11.1 Modos
+
+| Situación | Modo |
+|---|---|
+| Hay contrato y una pantalla terminada sin journey | **Compilar:** lee el contrato y el Recorrido de BCDD y escribe los journeys |
+| Antes de ofrecer misiones o en CI | **Verificar:** corre el lint y los journeys en modo `test` |
+| Se va a hacer una sesión con el cliente | **Misión:** prepara el entorno, la lista de misiones y el mensaje |
+| Llegan resultados de misiones | **Registrar:** escribe evidencia o feedback y propone el paso en BCDD, sin darlo |
+| Piden estado o fricción | **Informe:** cobertura, vencidos, resultados y fricción |
+
+### 11.2 Qué RN llevan misión
+
+Solo las RN en estado *Acordada* o *Vigente*, asociadas a un REQ con pantalla. Las *A confirmar* y
+*Descartada* nunca llevan misión, igual que BCDD prohíbe construirlas. Una RN puede declarar
+"sin misión" con un motivo (por ejemplo, una regla que solo se ve en un proceso nocturno).
+
+### 11.3 Lint
+
+`cvdd lint` falla (código 1) cuando:
+
+- un journey cita una RN o un REQ que no existe en el contrato;
+- un journey cita una RN *A confirmar* o *Descartada*;
+- un `ancla` no aparece como `data-cvdd-id` en el código;
+- un texto supera el largo o usa jerga;
+- falta `comprobacion`;
+- el sello no coincide (journey vencido).
+
+Advierte, sin fallar, cuando una RN acordada con pantalla no tiene journey ni motivo, o cuando los datos
+son `propuesto-por-agente`.
+
+**[BCDD 0.5]** La cobertura vista desde el contrato la da `scripts/cobertura.mjs` de BCDD, de solo
+lectura. `cvdd lint` da la vista desde los journeys. Los dos tienen que coincidir.
+
+## 12. Entrega por etapas
+
+Cada etapa aporta valor sola. Si el proyecto se detiene en v0.1, igual queda algo útil.
+
+| Etapa | Contenido | Valor |
+|---|---|---|
+| **v0.1** | Formato de journey, sello, lint, ejecución en Playwright | Tests de aceptación que citan el contrato y detectan reglas cambiadas |
+| **v0.2** | Runner de tour y misión sobre Driver.js, `CVDD_MODO`, adaptador de siembra | Validación del cliente sobre el sistema real |
+| **v0.3** | Evidencia, feedback y reporte "no cumple" con test en rojo | Cierra el ciclo con BCDD y ODD |
+| **v0.4** | Modo ayuda en producción, tours de novedades desde Cambios de BCDD, eventos PostHog | Onboarding y medición de fricción |
+| **v0.5** | Agente ingenuo: un LLM con navegador intenta la misión solo con el texto simple | Detectar textos o pantallas confusas antes del cliente |
+
+## 13. Pendiente
+
+- **[BCDD 0.5]** Formato final de las columnas *Ejemplo*, de la evidencia por requisito y de la tabla
+  de equivalencias de ID. BCDD avisa cuando esté.
+- Elegir Driver.js o React Joyride para el runner (ambas MIT; Shepherd.js e Intro.js son AGPL con
+  licencia comercial y se descartan).
+- Primer proyecto real donde probarlo. Hasta entonces, el Anexo A es la única prueba.
+- Nombre del repositorio: la carpeta se llama `qbit-ivd`, la metodología CVDD.
+
+## 14. Qué se descartó del documento original y por qué
+
+| Del documento original | Decisión | Motivo |
+|---|---|---|
+| Contratos BCDD en JSON-Schema | Se reemplaza por el contrato BCDD real | BCDD es un Markdown en lenguaje de negocio con ID estables |
+| ODD como colector de observabilidad | Se descarta | En Gentle, ODD es el flujo de trabajo, no un colector |
+| Sandbox interceptando la red | Se reemplaza por backend real con tenant efímero | Con respuestas simuladas se valida la simulación |
+| `IVU_ENABLED` en tiempo de ejecución | Se reemplaza por `CVDD_MODO` de compilación | Una variable de ejecución no saca código del bundle |
+| Certificado "firmado digitalmente" e "inmutable" | Se reemplaza por evidencia versionada en git | No había claves ni sello de tiempo; se nombra lo que es |
+| Telemetría propia (`collectors.ts`) | Se reemplaza por PostHog más eventos de journey | Ya existe, con consentimiento y enmascarado |
+| Prohibir toda documentación estática | Se suaviza | Hay clientes que necesitan una referencia por auditoría |
+| Prompt obligatorio en AGENTS.md para toda tarea | Se reemplaza por una skill a demanda | Inflaba cada tarea, incluso un fix de una línea |
+| Escenarios para el 100% de las rutas | Se reemplaza por "RN acordada con pantalla" | La cobertura sigue a las reglas, no a las pantallas |
+| Dos resultados de misión | Se agrega "No es lo que quiero" | Separar un bug de un cambio de requisito |
+
+## Anexo A. Prueba en papel: Distribuidora Norte
+
+Sobre `skills/bcdd/assets/ejemplo-contrato.md` de BCDD (versión 2, estado borrador).
+
+### A.1 Qué lleva misión
+
+| RN | Estado | REQ con pantalla | ¿Misión? | Journey |
+|---|---|---|---|---|
+| RN-01 | Acordada | REQ-03 | No propia: el límite lo fija administración y J-01 lo usa como dato. Si administración lo carga en el sistema, lleva su journey con rol `administracion` | — |
+| RN-02 | Acordada | REQ-03 | Sí | J-01 |
+| RN-03 | Acordada | REQ-03 | Sí | J-02 |
+| RN-04 | Acordada | REQ-02 | Sí | J-03 |
+| RN-05 | Acordada | REQ-01 | Sí | J-04 |
+| RN-06 | A confirmar | REQ-01 | No: falta confirmarla | — |
+| RN-07 | A confirmar | REQ-03 | No: falta confirmarla | — |
+
+REQ-04 (*A confirmar*) y REQ-05 (*Descartado*) no generan journeys.
+
+Hallazgo de la prueba: el contrato está en `borrador`. Según la sección 7 de BCDD, no se construye
+sin confirmación, así que las misiones tampoco se ofrecen al cliente hasta que el contrato esté
+aprobado. El lint de CVDD tiene que advertirlo.
+
+### A.2 Journey J-01 completo
+
+```yaml
+cvdd: 1
+id: J-01
+titulo: "Un pedido que supera el crédito espera al encargado"
+rol: vendedor
+contrato:
+  version: 2
+  req: REQ-03
+  rn: [RN-02]
+sello:
+  RN-02: { regla: "sha256:0d21927f8dce" }
+datos_origen: propuesto-por-agente   # el contrato v2 todavía no tiene columna Ejemplo
+datos:
+  vendedor: "Lucas Ferreyra"
+  comprador: { nombre: "Almacén Sur", credito_disponible: 50000 }
+  producto: { nombre: "Harina 000 x 25 kg", stock: 200, precio: 16000 }
+  cantidad: 5                         # 5 × $16.000 = $80.000, supera los $50.000
+pasos:
+  - ancla: btn-nuevo-pedido
+    dice: "Tocá «Nuevo pedido» para empezar."
+    evento: click
+  - ancla: sel-comprador
+    dice: "Elegí Almacén Sur. Le quedan $50.000 de crédito."
+    evento: cambio
+  - ancla: sel-producto
+    dice: "Agregá 5 bolsas de Harina 000. El pedido llega a $80.000."
+    evento: cambio
+  - ancla: btn-enviar-pedido
+    dice: "Enviá el pedido. Fijate qué pasa cuando supera el crédito del comprador."
+    evento: click
+espera: "El pedido queda esperando la aprobación del encargado y no llega al depósito."
+comprobacion:
+  - ancla: estado-pedido
+    contiene: "Esperando aprobación"
+  - ancla: lista-deposito
+    no_contiene: "Almacén Sur"
+limites:
+  tiempo_maximo_s: 90
+  errores_tolerados: 1
+```
+
+Cuando BCDD 0.5 agregue la columna *Ejemplo* y el cliente apruebe uno para RN-02, `datos_origen` pasa a
+`ejemplo-aprobado`, los datos salen de ese ejemplo y el sello incluye también el hash del ejemplo.
+
+### A.3 Comprobación del sello
+
+El texto de RN-02 en el contrato de ejemplo:
+
+> Cuando un pedido hace que el comprador supere su límite, queda frenado hasta que el encargado lo
+> aprueba o lo rechaza.
+
+da `sha256:0d21927f8dce`. La misma frase con espacios dobles, "SUPERE" en mayúsculas y "limite" sin
+tilde da el mismo sello. Cambiar "supere" por "alcance" da otro sello y vence J-01, que es lo correcto:
+cambia qué pedidos se frenan.
+
+### A.4 Resultado posible del informe
+
+```
+CVDD — Distribuidora Norte — contrato v2 (borrador)
+Cobertura: 4 de 4 RN acordadas con pantalla tienen journey (RN-01 cubierta como dato)
+Vencidos: ninguno
+Advertencias:
+  · El contrato está en borrador: no ofrecer misiones al cliente todavía.
+  · J-01 a J-04 usan datos propuestos por el agente: pedir ejemplos aprobados en BCDD.
+```
