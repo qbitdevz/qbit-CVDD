@@ -22,7 +22,9 @@ const lineasLimpias = (texto) => String(texto)
   .normalize('NFC')
   .replace(/```[\s\S]*?```/g, '')
   .replace(/<!--[\s\S]*?-->/g, '')
-  .split(/\r?\n/);
+  // Todo lo que un editor o un navegador lee como fin de línea (también U+2028, U+2029 y U+0085): lo que sigue es otra línea, con su
+  // propia etiqueta, y no puede colarse en la anterior.
+  .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/);
 
 const nivel = (l) => /^(#{1,6})\s+\S/.exec(l)?.[1].length ?? 0;
 const tituloDe = (l) => l.replace(/^#+\s+/, '').replace(/\s+#+\s*$/, '').trim();

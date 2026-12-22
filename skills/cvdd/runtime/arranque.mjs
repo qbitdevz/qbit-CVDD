@@ -3,9 +3,11 @@
 // build de validacion además puede abrir la misión: arranque-mision.mjs, que el build de ayuda no lleva).
 //   · `cvdd.ayuda(id)` el tour de un journey; `cvdd.ayuda()` el de esta pantalla (o un menú si hay más de uno); con
 //     `{ primeraVez: true }` solo si la persona no lo completó antes. Los tours completados se recuerdan por usuario en localStorage
-//     (`cvdd.usuario(id)` dice quién es; `cvdd.yaVisto(id)` lo consulta).
+//     (`cvdd.usuario(id)` dice quién es, y rechaza un identificador vacío o que no sea texto ni número; `cvdd.yaVisto(id)` lo consulta).
 //   · Tours de novedades: si el build trae `novedades` (de los Cambios del contrato), al cargar se ofrece una vez por persona y por
-//     versión la de un journey de esta pantalla; `cvdd.ofrecerNovedad()` lo repite al cambiar de pantalla en una SPA.
+//     versión la de un journey de esta pantalla; `cvdd.ofrecerNovedad()` lo repite al cambiar de pantalla en una SPA. Se decide para la
+//     persona que se conoce al mostrarla: si después `cvdd.usuario(id)` dice que es otra, se vuelve a decidir (se retira el aviso que esa
+//     persona ya vio) y lo que se responde queda anotado para quien lo vio.
 //   · Telemetría (§10): solo si el build la trae (`telemetria.proveedor: posthog`). No envía nada hasta `cvdd.consentir()` (o una
 //     función `consentimiento` de `cvdd.configurarTelemetria`); usa `window.posthog` o el cliente que se le pase.
 // La persona que cierra una guía lanzada por la dirección dispara el evento `cvdd:abandono` de `window`.
@@ -27,38 +29,60 @@ export function arrancar({ modo, build, journeys, iniciarTour, novedades = null,
   };
   const avisar = (nombre) => (detalle) => window.dispatchEvent(new CustomEvent(nombre, { detail: detalle }));
 
+  // Guías (tours) en curso: mientras haya una no se abre un aviso de novedad nuevo encima.
+  let enCurso = 0;
+
   // Un solo lugar donde se lanza un tour: recuerda cuando se completa y avisa a la telemetría (con el modo de lo que la persona hace).
   const lanzarTour = (journey, opciones = {}, comoSe = 'ayuda') => {
     const rastro = telemetria?.rastrear(journey, comoSe);
-    return iniciarTour(journey, {
-      ...opciones,
-      alIniciar: unir(rastro?.alIniciar, opciones.alIniciar),
-      alPaso: unir(rastro?.alPaso, opciones.alPaso),
-      alTerminar: unir(() => memoria.marcarTour(journey.id), opciones.alTerminar),
-      alAbandonar: unir(rastro?.alAbandonar, opciones.alAbandonar),
-    });
+    enCurso++;
+    let tour;
+    try {
+      tour = iniciarTour(journey, {
+        ...opciones,
+        alIniciar: unir(rastro?.alIniciar, opciones.alIniciar),
+        alPaso: unir(rastro?.alPaso, opciones.alPaso),
+        alTerminar: unir(() => memoria.marcarTour(journey.id), opciones.alTerminar),
+        alAbandonar: unir(rastro?.alAbandonar, opciones.alAbandonar),
+      });
+    } catch (e) {
+      enCurso--;
+      throw e;
+    }
+    Promise.resolve(tour?.terminado).then(() => { enCurso--; }, () => { enCurso--; });
+    return tour;
   };
 
   const deEstaPantalla = () => journeys.filter((j) => j.modos.includes('ayuda') && rutaDe(j.ruta) === rutaDe(window.location.pathname));
 
-  // `ayuda()` sin id: la guía de esta pantalla. Con un solo recorrido empieza; con varios abre un menú; sin ninguno avisa en consola.
+  // `ayuda()` sin id: la guía de esta pantalla. Con un solo recorrido empieza; con varios abre un menú (uno a la vez); sin ninguno avisa en
+  // consola. `primeraVez` solo filtra lo que se ofrece solo: con id, no repite un tour ya completado; sin id, ofrece lo que falta (nada si
+  // la persona lo hizo todo). Lo que la persona elige del menú o pide por su id corre aunque ya lo haya hecho.
+  // Las opciones también pueden ir como único argumento: `ayuda({ primeraVez: true })`.
   const ayuda = (id, opciones = {}) => {
+    if (id !== null && typeof id === 'object') return ayuda(undefined, id);
+    const { primeraVez, ...paraElTour } = opciones ?? {};
     if (id === undefined || id === null) {
       const aqui = deEstaPantalla();
       if (aqui.length === 0) return void console.warn('CVDD: no hay una guía de ayuda para esta pantalla.');
-      if (aqui.length === 1) return ayuda(aqui[0].id, opciones);
-      return mostrarMenuAyuda({ items: aqui.map(({ id: i, titulo }) => ({ id: i, titulo, hecho: memoria.tourCompleto(i) })), alElegir: (i) => ayuda(i, opciones) });
+      const ofrecidos = primeraVez ? aqui.filter((j) => !memoria.tourCompleto(j.id)) : aqui;
+      if (ofrecidos.length === 0) return null;
+      if (ofrecidos.length === 1) return lanzarTour(ofrecidos[0], paraElTour);
+      return mostrarMenuAyuda({ items: ofrecidos.map(({ id: i, titulo }) => ({ id: i, titulo, hecho: memoria.tourCompleto(i) })), alElegir: (i) => lanzarTour(buscar(i), paraElTour) });
     }
     const j = buscar(id);
-    if (opciones.primeraVez && memoria.tourCompleto(id)) return null;
-    const { primeraVez, ...paraElTour } = opciones;
+    if (primeraVez && memoria.tourCompleto(id)) return null;
     return lanzarTour(j, paraElTour);
   };
 
-  const ofrecerNovedad = () => ofrecerNovedadEn({
+  const novedad = (extra = {}) => ofrecerNovedadEn({
     novedades, journeys, ruta: window.location.pathname, memoria,
     alVer: (j, n) => lanzarTour(j, { intro: { titulo: TEXTOS.novedadTitulo, texto: n.textos.join(' '), boton: TEXTOS.novedadEmpezar } }, 'novedad'),
+    ...extra,
   });
+  const ofrecerNovedad = () => novedad();
+  // La aplicación dijo quién es: lo que se había ofrecido era para quien no se sabía quién era; se vuelve a decidir para esta persona.
+  const reevaluarNovedad = () => novedad({ reemplazar: true, soloRetirar: enCurso > 0 });
 
   const api = {
     modo,
@@ -69,7 +93,10 @@ export function arrancar({ modo, build, journeys, iniciarTour, novedades = null,
     iniciarTour: (id, opciones) => lanzarTour(buscar(id), opciones),
     ayuda,
     yaVisto: (id) => memoria.tourCompleto(id),
-    usuario: (id) => { memoria.usar(id); },
+    usuario: (id) => {
+      if (!memoria.usar(id)) return void console.warn('CVDD: cvdd.usuario(id) necesita un identificador de texto no vacío (o un número); se sigue con el usuario anterior.');
+      reevaluarNovedad();
+    },
     ofrecerNovedad,
     consentir: () => telemetria?.consentir() ?? false,
     retirarConsentimiento: () => { telemetria?.retirar(); },

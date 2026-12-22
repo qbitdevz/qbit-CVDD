@@ -14,8 +14,8 @@ function el(etiqueta, { texto, clase, ui, ...atributos } = {}, hijos = []) {
 }
 
 // Un panel chico con título y botones. `ui` lo distingue en la página (`data-cvdd-ui`). → { quitar }
-function panel({ ui, titulo, hijos, contenedor = document.body }) {
-  const p = el('section', { clase: 'cvdd-panel', role: 'dialog', 'aria-label': titulo, 'aria-live': 'polite', ui }, [el('h2', { texto: titulo }), ...hijos]);
+function panel({ ui, titulo, hijos, contenedor = document.body, clave }) {
+  const p = el('section', { clase: 'cvdd-panel', role: 'dialog', 'aria-label': titulo, 'aria-live': 'polite', ui, ...(clave ? { 'data-cvdd-clave': clave } : {}) }, [el('h2', { texto: titulo }), ...hijos]);
   contenedor.append(p);
   return { quitar: () => p.remove() };
 }
@@ -23,8 +23,10 @@ function panel({ ui, titulo, hijos, contenedor = document.body }) {
 const boton = (texto, ui, alTocar, principal = false) => Object.assign(el('button', { texto, type: 'button', ui, ...(principal ? {} : {}) }), { onclick: alTocar });
 
 // El menú de ayuda de una pantalla con más de un recorrido: uno por journey, y cuáles ya hizo la persona.
-// `items`: [{ id, titulo, hecho }]. → { quitar }
+// `items`: [{ id, titulo, hecho }]. Un menú a la vez: si ya hay uno abierto, es ese. → { quitar }
 export function mostrarMenuAyuda({ items, alElegir, contenedor }) {
+  const previo = document.querySelector('[data-cvdd-ui="ayuda-menu"]');
+  if (previo) return { quitar: () => previo.remove() };
   let abierto;
   const quitar = () => abierto?.quitar();
   abierto = panel({
@@ -43,14 +45,16 @@ export function mostrarMenuAyuda({ items, alElegir, contenedor }) {
 }
 
 // El aviso de una novedad: qué cambió, y «Ver cómo funciona» (el tour de ese journey) o «Ahora no». Cualquiera de las dos respuestas
-// cierra el aviso y cuenta como vista: no vuelve a salir para esa versión. → { quitar }
-export function mostrarNovedad({ titulo, textos, alVer, alDescartar, contenedor }) {
+// cierra el aviso y cuenta como vista: no vuelve a salir para esa versión. `clave` identifica qué novedad es (para saber si la que está abierta
+// sigue siendo la que toca). → { quitar }
+export function mostrarNovedad({ titulo, textos, alVer, alDescartar, contenedor, clave }) {
   let abierto;
   const quitar = () => abierto?.quitar();
   abierto = panel({
     ui: 'novedad',
     titulo: TEXTOS.novedadTitulo,
     contenedor,
+    clave,
     hijos: [
       el('p', { texto: TEXTOS.novedadPregunta(titulo), ui: 'novedad-pregunta' }),
       ...textos.map((t) => el('p', { clase: 'cvdd-espera', texto: t, ui: 'novedad-texto' })),

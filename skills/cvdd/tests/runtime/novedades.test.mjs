@@ -122,3 +122,78 @@ test('un proyecto en modo propia: el bundle de ayuda lleva la novedad de reglas.
   assert.deepEqual(r.bundle.novedades.entradas.map((e) => [e.journey, e.orden, e.textos]), [['J-01', 20260318, ['Cambió: pasa de aviso a aprobación obligatoria.']]]);
   assert.equal(leer(dir, 'cvdd/reglas.md').includes('RN-02 pasa'), true);
 });
+
+// ── v0.4 endurecido (S12, A1 y A12): a producción solo viaja el texto de un cambio ───────────────────────────────────────────────
+const APROBACION = '- Aprobado por el cliente: RN-02 y REQ-03 · Juan Pérez · mail · v3';
+const todoElTexto = (r) => JSON.stringify(r.bundle.novedades ?? null);
+
+test('A1 · una línea de aprobación del cliente (con nombre, medio y versión) no es una novedad y su nombre no sale del contrato', () => {
+  // Dentro de la entrada v2: las novedades de v2 siguen igual y sin el nombre.
+  const dentro = copiarEjemplo();
+  reemplazar(dentro, 'bcdd/contrato.md', '- **Pasa a fuera de alcance:**', `${APROBACION}\n- **Pasa a fuera de alcance:**`);
+  const a = construirBundle(dentro, { modo: 'ayuda' });
+  assert.deepEqual(a.bundle.novedades.entradas.map((e) => e.textos), [[TEXTO_V2, TEXTO_REQ]]);
+  assert.doesNotMatch(todoElTexto(a), /Juan|P[eé]rez|mail|aprobado|Aprobado/);
+  // Como entrada propia: no hay novedad de esa versión.
+  const aparte = copiarEjemplo();
+  reemplazar(aparte, 'bcdd/contrato.md', '### v2 — 2026-03-18 — reunión de seguimiento del 17/03', `### v3 — 2026-03-20 — aprobación del cliente\n${APROBACION}\n\n### v2 — 2026-03-18 — reunión de seguimiento del 17/03`);
+  const b = construirBundle(aparte, { modo: 'ayuda' });
+  assert.deepEqual((b.bundle.novedades?.entradas ?? []).filter((e) => e.orden === 3), []);
+  assert.doesNotMatch(todoElTexto(b), /Juan|P[eé]rez|mail|aprobado|Aprobado/);
+});
+
+test('A1 · solo las etiquetas de cambio de BCDD valen: aprobación, entrega, línea base y lo que no tiene etiqueta no son novedades', () => {
+  const journey = { id: 'J-01', modos: ['ayuda'], contrato: { version: 3, req: 'REQ-03', rn: ['RN-02'] } };
+  const novedad = (linea) => {
+    const { entradas } = leerCambios(`## 5. Cambios\n\n### v3 — 2026-05-01 — x\n${linea}\n`, { modo: 'bcdd' });
+    return calcularNovedades({ fuentes: [{ ruta: 'bcdd/contrato.md', entradas }], journeys: [journey], modo: 'bcdd' }).novedades;
+  };
+  // Cada etiqueta de cambio de BCDD (Actualizar: Nuevo, Modificado, Eliminado, pasa a fuera de alcance; y «Regla modificada»).
+  const prefijo = (etiqueta) => (/nuev/i.test(etiqueta) ? 'Nuevo' : /elimin/i.test(etiqueta) ? 'Se quitó' : 'Cambió');
+  for (const etiqueta of ['Nuevo', 'Nueva', 'Modificado', 'Modificada', 'Eliminado', 'Eliminada', 'Regla modificada', 'Regla nueva', 'Regla eliminada', 'Requisito modificado', 'Pasa a fuera de alcance', 'MODIFICADO']) {
+    assert.deepEqual(novedad(`- **${etiqueta}:** RN-02, cambia el plazo de entrega.`)?.entradas.map((e) => e.textos), [[`${prefijo(etiqueta)}: cambia el plazo de entrega.`]], etiqueta);
+  }
+  // Lo que no es un cambio de lo que la persona hace en la pantalla.
+  for (const linea of [
+    '- Aprobado por el cliente: RN-02 y REQ-03 · Juan Pérez · mail · v3',
+    '- **Aprobado por el cliente:** RN-02, la aprobó Juan Pérez.',
+    '- **Aprobación del equipo:** REQ-03 · Ana Ruiz · v3',
+    '- **Entregado:** REQ-03, lo confirmó Ana Ruiz por mail.',
+    '- **Construido a riesgo:** RN-02 · decide Ana Ruiz · 2026-05-01',
+    '- **Línea base:** RN-02 y REQ-03 vigentes, declarados por Ana Ruiz.',
+    '- RN-02 y REQ-03 sin etiqueta, cambia el plazo de entrega.',
+    '- **Nota:** RN-02, cambia el plazo de entrega.',
+  ]) assert.equal(novedad(linea), null, linea);
+  // Con una etiqueta de cambio pero con nombre, medio o versión al final, tampoco: ese pedazo no es de la persona que usa la pantalla.
+  for (const linea of [
+    '- **Modificado:** RN-02, cambia el plazo · Juan Pérez · mail · v3',
+    '- **Modificado:** RN-02, cambia el plazo, lo aprobó Juan Pérez · v3',
+    '- **Modificado:** RN-02, cambia el plazo · reunión',
+  ]) assert.equal(novedad(linea), null, linea);
+});
+
+test('A1 · modo propia: lo que sigue al primer « · » de la línea (quién lo confirmó, por qué medio) nunca viaja, y una aprobación o entrega no es una novedad', () => {
+  const journey = { id: 'J-01', modos: ['ayuda'], contrato: { version: 1, rn: ['RN-02'] } };
+  const texto = (lineas) => {
+    const { entradas } = leerCambios(`## Cambios\n\n${lineas}\n`, { modo: 'propia' });
+    return calcularNovedades({ fuentes: [{ ruta: 'cvdd/reglas.md', entradas }], journeys: [journey], modo: 'propia' }).novedades?.entradas.map((e) => e.textos) ?? null;
+  };
+  assert.deepEqual(texto('- 2026-12-12 · RN-02 ahora no se suma a otra promoción · confirmó Rosa Díaz'), [['Cambió: ahora no se suma a otra promoción.']]);
+  // Con el medio o la versión al final, la línea entera es de quien la anotó: no es una novedad.
+  assert.equal(texto('- 2026-12-12 · RN-02 ahora no se suma a otra promoción · confirmó Rosa Díaz · mail'), null);
+  assert.equal(texto('- 2026-12-12 · RN-02 ahora no se suma a otra promoción · v4'), null);
+  assert.equal(texto('- 2026-12-13 · Aprobado por el cliente: RN-02 · Rosa Díaz · mail'), null);
+  assert.equal(texto('- 2026-12-13 · Entregado: RN-02 · Rosa Díaz'), null);
+});
+
+test('A12 · U+2028, U+2029 y U+0085 también cortan la línea: lo que sigue no se cuela con la etiqueta de la anterior', () => {
+  for (const corte of ['\u2028', '\u2029', '\u0085', '\r', '\v', '\f']) {
+    const dir = copiarEjemplo();
+    reemplazar(dir, 'bcdd/contrato.md', '- **Pasa a fuera de alcance:**', `- **Modificado:** REQ-03, pasa de aviso a aprobación obligatoria.${corte}- **Aprobado por el cliente:** RN-02 · Zoilo Quispe · mail · v3${corte}- **Pasa a fuera de alcance:**`);
+    const r = construirBundle(dir, { modo: 'ayuda' });
+    assert.doesNotMatch(todoElTexto(r), /Zoilo|Quispe|mail|Aprobado/, JSON.stringify(corte));
+    assert.deepEqual(r.bundle.novedades.entradas.map((e) => e.textos), [[TEXTO_V2, TEXTO_REQ]], JSON.stringify(corte));
+  }
+  const { entradas } = leerCambios('## 5. Cambios\n\n### v2 — 2026-03-18 — x\n- **Nuevo:** REQ-01, uno.\u2028- **Modificado:** REQ-02, dos.\n', { modo: 'bcdd' });
+  assert.deepEqual(entradas[0].items.map((i) => i.etiqueta), ['Nuevo', 'Modificado']);
+});

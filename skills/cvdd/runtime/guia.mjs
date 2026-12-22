@@ -97,10 +97,13 @@ export function guiar(journey, { exigirValor, cierre, intro, alError, ahora = Da
       if (i >= 0 && i < pasos.length) marcar(i);
       d.moveNext();
     },
-    onDestroyed: (_el, _paso, { reason }) => {
+    onDestroyed: (_el, _paso, { reason, index }) => {
       if (terminado) return;
       terminado = true;
-      alFin({ completo: reason === 'done', pasos: marcas.map(({ indice, ...m }) => m), ...(intro && indiceActual === 0 && marcas.length === 0 ? { enIntro: true } : {}) });
+      // La pantalla en que estaba la persona es la que dice Driver al cerrar (`index`), no la última que terminó de resaltar: si cierra la guía
+      // justo después de «Empezar», el primer paso todavía no terminó de resaltarse y no por eso se cerró la pantalla inicial.
+      const pantalla = index ?? indiceActual;
+      alFin({ completo: reason === 'done', pasos: marcas.map(({ indice, ...m }) => m), ...(intro && pantalla === 0 && marcas.length === 0 ? { enIntro: true } : {}) });
     },
   });
   guia.drive();

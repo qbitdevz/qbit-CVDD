@@ -30,8 +30,16 @@ export function crearMemoria({ almacen = () => globalThis.localStorage, usuario 
   };
 
   return {
-    // Cambia de usuario (la aplicación ya sabe quién entró): cada uno tiene lo suyo.
-    usar(id) { actual = String(id); },
+    // Cambia de usuario (la aplicación ya sabe quién entró): cada uno tiene lo suyo. Solo sirve un texto no vacío o un número: otra cosa
+    // (`undefined`, `null`, '', un objeto…) se rechaza y la persona sigue siendo la de antes. → true si cambió (o ya era esa).
+    usar(id) {
+      const valido = (typeof id === 'string' && id.trim() !== '') || (typeof id === 'number' && Number.isFinite(id));
+      if (!valido) return false;
+      actual = String(id).trim();
+      return true;
+    },
+    // La persona de la que se acuerda ahora.
+    usuario: () => actual,
     tourCompleto: (id) => Object.hasOwn(leer('tours'), id),
     marcarTour(id, fecha = new Date().toISOString()) { guardar('tours', { ...leer('tours'), [id]: fecha }); },
     // La mayor versión (o fecha) de novedades que la persona ya vio de ese journey y esa fuente; null si ninguna.

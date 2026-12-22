@@ -2,6 +2,7 @@
 // eventos de telemetría (solo con consentimiento, nunca con lo que la persona escribe) sobre la demo de Distribuidora Norte compilada con
 // CVDD_MODO=ayuda para producción. El cliente de PostHog es un doble que anota cada llamada: CVDD no trae PostHog.
 import { test, expect } from '@playwright/test';
+import { origenDe } from '../../scripts/lib/novedades.mjs';
 import { levantarDemo, sesionDeMision } from './demo.mjs';
 import { escribir, journeyYaml, limpiar, PERSONA, reemplazar } from './helpers.mjs';
 
@@ -13,6 +14,7 @@ test.afterAll(async () => {
 
 const TELEMETRIA = 'telemetria: { proveedor: posthog, consentimiento: requerido }\nsiembra:';
 const SECRETO = 'SECRETO-123';
+const ORIGEN = origenDe('bcdd/contrato.md');
 
 // J-02 (misma regla que J-01: también recibe la novedad) y J-03 (una nota escrita a mano en un paso `cambio`; cita otra regla y otro
 // requisito, así que no recibe ninguna novedad).
@@ -151,6 +153,32 @@ test.describe('ayuda en producción con telemetría posthog', () => {
     await page.locator('.driver-popover-close-btn').click();
     expect((await capturas(page)).map((c) => c.evento)).toEqual(['cvdd_journey_iniciado']);
     expect((await capturas(page))[0].props).toEqual({ journey: 'J-01', modo: 'novedad' });
+    // Ver la pantalla inicial de la novedad es haberla visto: queda anotada la versión (2) de ese journey y esa fuente.
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('cvdd:v1:anonimo:novedades')))).toEqual({ [`J-01|${ORIGEN}`]: 2 });
+  });
+
+  test('novedad: cerrar el tour de una novedad ya empezado SÍ es un abandono (en el paso que seguía), con el modo «novedad»', async ({ page }) => {
+    await page.addInitScript(posthogFalso);
+    await page.goto(`${demo.url}/`);
+    await page.evaluate(() => window.cvdd.consentir());
+    await tarjeta(page).getByRole('button', { name: 'Ver cómo funciona' }).click();
+    await popover(page).getByRole('button', { name: 'Empezar' }).click();
+    await expect(popover(page)).toContainText('Paso 1 de 4');
+    // Cerrar en el paso 1 sin tocar nada: se dejó el paso 1 (no es la pantalla inicial, que ya pasó).
+    await page.locator('.driver-popover-close-btn').click();
+    let c = await capturas(page);
+    expect(c.map((x) => [x.evento, x.props.modo, x.props.paso])).toEqual([['cvdd_journey_iniciado', 'novedad', undefined], ['cvdd_journey_abandonado', 'novedad', 1]]);
+    expect(c[1].props).toEqual({ journey: 'J-01', modo: 'novedad', paso: 1, ancla: 'btn-nuevo-pedido' });
+
+    // Con un paso hecho, se dejó el siguiente.
+    await page.evaluate(() => { window.cvdd.iniciarTour('J-01', { intro: { titulo: 'Novedad', texto: 'Algo cambió.', boton: 'Empezar' } }); });
+    await popover(page).getByRole('button', { name: 'Empezar' }).click();
+    await ancla(page, 'btn-nuevo-pedido').click();
+    await expect(popover(page)).toContainText('Paso 2 de 4');
+    await page.locator('.driver-popover-close-btn').click();
+    c = await capturas(page);
+    expect(c.at(-1).props).toMatchObject({ modo: 'ayuda', paso: 2, ancla: 'sel-comprador' });
+    expect(c.at(-1).evento).toBe('cvdd_journey_abandonado');
   });
 
   test('«Consentimiento previo»: hasta cvdd.consentir() no se envía nada (ni se consulta al cliente); después salen los eventos del recorrido', async ({ page }) => {
@@ -234,6 +262,153 @@ test.describe('ayuda en producción con telemetría posthog', () => {
     expect((await page.evaluate(() => window.__otro)).map((x) => [x.e, x.p.paso])).toEqual([['cvdd_paso_completado', 2]]);
   });
 });
+
+
+// ── v0.4 endurecido (S12) ──────────────────────────────────────────────────────────────────────────────────────────────────────
+test.describe('B1 · la novedad es de la persona que está, no de la que había antes de saber quién era', () => {
+  let demo;
+  test.beforeAll(async () => {
+    demo = await levantarDemo({ modo: 'ayuda', modeVite: 'production', mutar: (dir) => { reemplazar(dir, 'cvdd/cvdd.yaml', 'siembra:', TELEMETRIA); agregarJourneys(dir); } });
+    demos.push(demo);
+  });
+  const vistas = (usuario, journeys = ['J-01', 'J-02']) => ({ usuario, mapa: Object.fromEntries(journeys.map((j) => [`${j}|${ORIGEN}`, 2])) });
+  const sembrar = (page, { usuario, mapa }) => page.addInitScript(([u, m]) => localStorage.setItem(`cvdd:v1:${u}:novedades`, JSON.stringify(m)), [usuario, mapa]);
+
+  test('quien ya vio la versión 2 no ve la tarjeta de la novedad en dos cargas seguidas aunque la aplicación diga quién es después de cargar', async ({ page }) => {
+    await sembrar(page, vistas('u1'));
+    for (const carga of [1, 2]) {
+      await page.goto(`${demo.url}/`);
+      await page.evaluate(() => window.cvdd.usuario('u1'));
+      await expect(tarjeta(page), `carga ${carga}`).toHaveCount(0);
+      await page.waitForTimeout(300);
+      await expect(tarjeta(page), `carga ${carga}, después de un rato`).toHaveCount(0);
+    }
+  });
+
+  test('quien no la vio la sigue viendo al decir quién es (la tarjeta no se repite ni se pierde), y al responder queda anotada para ESA persona, no para «anonimo»', async ({ page }) => {
+    await page.goto(`${demo.url}/`);
+    await expect(tarjeta(page)).toHaveCount(1);
+    await page.evaluate(() => window.cvdd.usuario('u2'));
+    await expect(tarjeta(page)).toHaveCount(1);
+    await expect(tarjeta(page)).toContainText('Hay una novedad en «Un pedido que supera el crédito espera al encargado».');
+    await tarjeta(page).getByRole('button', { name: 'Ahora no' }).click();
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('cvdd:')).sort())).toEqual(['cvdd:v1:u2:novedades']);
+    // Otra carga: u2 ya vio J-01; lo que sigue es la novedad de J-02, y después nada.
+    await page.reload();
+    await page.evaluate(() => window.cvdd.usuario('u2'));
+    await expect(tarjeta(page)).toContainText('Hay una novedad en «Ver el estado de un pedido».');
+    await tarjeta(page).getByRole('button', { name: 'Ahora no' }).click();
+    await page.reload();
+    await page.evaluate(() => window.cvdd.usuario('u2'));
+    await page.waitForTimeout(300);
+    await expect(tarjeta(page)).toHaveCount(0);
+  });
+
+  test('si la tarjeta se mostró para una persona y luego la aplicación dice que es otra que ya la vio, se retira; si el aviso ya era otro, se cambia por el de la nueva', async ({ page }) => {
+    await sembrar(page, vistas('u3', ['J-01']));
+    await page.goto(`${demo.url}/`);
+    await expect(tarjeta(page)).toContainText('«Un pedido que supera el crédito espera al encargado»');
+    await page.evaluate(() => window.cvdd.usuario('u3'));
+    // u3 ya vio J-01: le toca la novedad de J-02, no la de J-01.
+    await expect(tarjeta(page)).toHaveCount(1);
+    await expect(tarjeta(page)).toContainText('«Ver el estado de un pedido»');
+    await expect(tarjeta(page)).not.toContainText('«Un pedido que supera el crédito espera al encargado»');
+  });
+
+  test('una novedad cuyo tour ya empezó no se interrumpe porque la aplicación diga quién es', async ({ page }) => {
+    await page.goto(`${demo.url}/`);
+    await tarjeta(page).getByRole('button', { name: 'Ver cómo funciona' }).click();
+    await expect(popover(page)).toContainText('Novedad');
+    await page.evaluate(() => window.cvdd.usuario('u4'));
+    await expect(popover(page)).toContainText('Novedad');
+  });
+});
+
+test.describe('A9 · la ayuda de una pantalla: un menú a la vez, y lo que se elige del menú corre aunque ya se haya hecho', () => {
+  let demo;
+  test.beforeAll(async () => {
+    demo = await levantarDemo({ modo: 'ayuda', modeVite: 'production', mutar: (dir) => { reemplazar(dir, 'cvdd/cvdd.yaml', 'siembra:', TELEMETRIA); agregarJourneys(dir); } });
+    demos.push(demo);
+  });
+  const menu = (page) => page.locator('[data-cvdd-ui="ayuda-menu"]');
+  const hechos = (page, ids) => page.addInitScript((lista) => localStorage.setItem('cvdd:v1:anonimo:tours', JSON.stringify(Object.fromEntries(lista.map((j) => [j, '2026-12-01T10:00:00.000Z'])))), ids);
+  const sinNovedad = async (page) => { await page.goto(`${demo.url}/`); await tarjeta(page).getByRole('button', { name: 'Ahora no' }).click(); };
+
+  test('un tour ya completado elegido del menú corre igual (primeraVez solo filtra el ofrecimiento automático)', async ({ page }) => {
+    await hechos(page, ['J-01', 'J-02', 'J-03']);
+    await sinNovedad(page);
+    await page.evaluate(() => { window.cvdd.ayuda(); });
+    await expect(menu(page).locator('button')).toHaveText(['Un pedido que supera el crédito espera al encargado (ya la viste)', 'Ver el estado de un pedido (ya la viste)', 'Dejar una nota en el pedido (ya la viste)', 'Cerrar']);
+    await menu(page).getByRole('button', { name: /Ver el estado de un pedido/ }).click();
+    await expect(menu(page)).toHaveCount(0);
+    await expect(popover(page)).toContainText('Paso 1 de 1');
+  });
+
+  test('ayuda(undefined, { primeraVez: true }) ofrece solo lo que la persona no completó: nada si lo hizo todo, el tour si falta uno, un menú si faltan varios', async ({ page }) => {
+    await hechos(page, ['J-01', 'J-02', 'J-03']);
+    await sinNovedad(page);
+    expect(await page.evaluate(() => window.cvdd.ayuda(undefined, { primeraVez: true }))).toBeNull();
+    await expect(menu(page)).toHaveCount(0);
+    await expect(popover(page)).toHaveCount(0);
+
+    // Falta uno solo: empieza ese, sin menú.
+    await page.evaluate(() => localStorage.setItem('cvdd:v1:anonimo:tours', JSON.stringify({ 'J-01': 'x', 'J-02': 'x' })));
+    await page.evaluate(() => { window.cvdd.ayuda(undefined, { primeraVez: true }); });
+    await expect(menu(page)).toHaveCount(0);
+    await expect(popover(page)).toContainText('Escribí una nota para el pedido.');
+    await page.locator('.driver-popover-close-btn').click();
+
+    // Faltan dos: el menú trae solo esos dos, y se puede elegir cualquiera.
+    await page.evaluate(() => localStorage.setItem('cvdd:v1:anonimo:tours', JSON.stringify({ 'J-01': 'x' })));
+    await page.evaluate(() => { window.cvdd.ayuda(undefined, { primeraVez: true }); });
+    await expect(menu(page).locator('button')).toHaveText(['Ver el estado de un pedido', 'Dejar una nota en el pedido', 'Cerrar']);
+    await menu(page).getByRole('button', { name: 'Ver el estado de un pedido' }).click();
+    await expect(popover(page)).toContainText('Paso 1 de 1');
+  });
+
+  test('también se acepta ayuda({ primeraVez: true }) sin id (las opciones como primer argumento)', async ({ page }) => {
+    await hechos(page, ['J-01', 'J-02', 'J-03']);
+    await sinNovedad(page);
+    expect(await page.evaluate(() => window.cvdd.ayuda({ primeraVez: true }))).toBeNull();
+    await page.evaluate(() => localStorage.setItem('cvdd:v1:anonimo:tours', '{}'));
+    await page.evaluate(() => { window.cvdd.ayuda({ primeraVez: true }); });
+    await expect(menu(page)).toHaveCount(1);
+  });
+
+  test('llamar dos veces a ayuda() no apila menús: queda uno', async ({ page }) => {
+    await sinNovedad(page);
+    await page.evaluate(() => { window.cvdd.ayuda(); window.cvdd.ayuda(); });
+    await expect(menu(page)).toHaveCount(1);
+    await page.evaluate(() => { window.cvdd.ayuda(); });
+    await expect(menu(page)).toHaveCount(1);
+    await menu(page).getByRole('button', { name: 'Cerrar' }).click();
+    await expect(menu(page)).toHaveCount(0);
+    await page.evaluate(() => { window.cvdd.ayuda(); });
+    await expect(menu(page)).toHaveCount(1);
+  });
+
+  test('A10 · usuario(undefined | null | "") se rechaza con un aviso en la consola y la persona sigue siendo la de antes', async ({ page }) => {
+    const avisos = [];
+    page.on('console', (m) => { if (m.type() === 'warning') avisos.push(m.text()); });
+    await sinNovedad(page);
+    await page.evaluate(() => { window.cvdd.usuario('ana'); window.cvdd.ayuda('J-01'); });
+    await ancla(page, 'btn-nuevo-pedido').click();
+    await page.locator('.driver-popover-close-btn').click();
+    await page.evaluate(() => { window.cvdd.usuario('ana'); });
+    await hacerJ01Completo(page);
+    for (const malo of ['undefined', 'null', "''", "'  '", '{}']) {
+      await page.evaluate((m) => { window.cvdd.usuario(eval(m)); }, malo);
+      expect(await page.evaluate(() => window.cvdd.yaVisto('J-01')), malo).toBe(true);
+    }
+    expect(avisos.filter((a) => a.includes('CVDD: cvdd.usuario(id) necesita un identificador'))).toHaveLength(5);
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => /undefined|null|::/.test(k)))).toEqual([]);
+  });
+});
+
+async function hacerJ01Completo(page) {
+  await page.evaluate(() => { window.cvdd.ayuda('J-01'); });
+  await hacerJ01(page);
+}
 
 test.describe('ayuda en producción sin telemetría en cvdd.yaml', () => {
   let demo;

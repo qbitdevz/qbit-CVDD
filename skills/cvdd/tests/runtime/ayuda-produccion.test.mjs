@@ -92,3 +92,19 @@ test('control: el build de validacion (staging) sí lleva todo lo de la misión:
   // Lo que no viaja a ningún navegador tampoco viaja en validacion (salvo el archivo de misiones, que no es JS).
   assert.deepEqual(['sha256', 'sello', 'ZZ-DATO-DE-PRUEBA-ZZ'].filter((x) => t.includes(x)), []);
 });
+
+test('A1 · producción: ninguna línea de aprobación, entrega o con nombres del contrato llega al JS emitido (ni su nombre, ni su medio)', async () => {
+  const dir = demo();
+  const intrusas = [
+    '- Aprobado por el cliente: RN-02 y REQ-03 · Zoilo Quispe · mail · v3',
+    '- **Aprobado por el cliente:** RN-02, lo aprobó Zoilo Quispe.',
+    '- **Entregado:** REQ-03 · Zoilo Quispe · misión CVDD J-01',
+    '- **Modificado:** REQ-03, cambia el aviso · Zoilo Quispe · WhatsApp · v3',
+    '- **Construido a riesgo:** RN-02 · decide Zoilo Quispe · 2026-03-19',
+  ].join('\n');
+  reemplazar(dir, 'bcdd/contrato.md', '- **Pasa a fuera de alcance:**', `${intrusas}\n- **Pasa a fuera de alcance:**`);
+  const archivos = emitido(await compilar(dir, { modo: 'ayuda', mode: 'production' }));
+  const js = [...archivos].filter(([r]) => r.endsWith('.js')).map(([, t]) => t).join('\n');
+  assert.ok(js.includes('pasa de aviso a aprobación obligatoria.'), 'la novedad legítima sigue');
+  for (const prohibido of ['Zoilo', 'Quispe', 'WhatsApp', 'Aprobado por el cliente', 'Entregado', 'riesgo']) assert.equal(todo(archivos).includes(prohibido), false, prohibido);
+});

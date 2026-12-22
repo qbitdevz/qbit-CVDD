@@ -1,6 +1,6 @@
 // Novedades para los tours de ayuda (docs/cvdd.md §7.3): de los Cambios de la fuente de reglas (cambios.mjs) a lo que lleva el
-// bundle de `ayuda` y de `validacion`. Una novedad es una entrada de Cambios, que no es «(redacción)» ni una marca interna de BCDD,
-// con una línea que cita una RN o un REQ que cita un journey con modo `ayuda`. Lleva un texto corto que cumple la sección 9; si el
+// bundle de `ayuda` y de `validacion`. Una novedad es una entrada de Cambios, que no es «(redacción)», con una línea de cambio (etiqueta de
+// cambio de BCDD: no una aprobación, una entrega ni una marca interna; ver `esCambio`) que cita una RN o un REQ que cita un journey con modo `ayuda`. Lleva un texto corto que cumple la sección 9; si el
 // del contrato no la cumple (o no queda nada que decir), el texto es genérico y el build avisa. Nada del contrato viaja a
 // producción: ni IDs, ni rutas (la fuente se nombra con `origenDe`), ni el texto original.
 import { createHash } from 'node:crypto';
@@ -11,6 +11,15 @@ import { contarPalabras, revisarTexto } from './textos.mjs';
 export const MAX_TEXTOS = 3;
 // Marcas de BCDD que no son un cambio de lo que la persona hace en la pantalla (Actualizar y Aprobar de BCDD).
 const MARCAS_INTERNAS = ['diferencia detectada', 'contradiccion atajada', 'construido a riesgo', 'linea base'];
+// Las etiquetas con que BCDD escribe un cambio en el contrato (references/modos.md, Actualizar: Nuevo, Modificado, Eliminado, pasa a fuera de
+// alcance; redaccion.md y el contrato de ejemplo: «Regla modificada»), sin tildes ni mayúsculas. BCDD no define marcas en inglés: una
+// entrada en inglés no aporta textos de novedad. Todo lo demás de la sección Cambios (aprobación del equipo o del cliente, entregas, nombres,
+// medios, versiones, líneas sin etiqueta) es del proyecto, no de la persona que usa la pantalla, y nunca viaja a producción.
+const ETIQUETAS_DE_CAMBIO = /^(?:(?:regla|requisito)\s+)?(?:nuev[oa]|modificad[oa]|eliminad[oa])$|^pasa a fuera de alcance$/;
+// Lo que sigue a un texto de cambio y no es del cambio: «· vN», un medio («· mail», «· reunión»…).
+const RASTRO_DE_PERSONA = /·\s*v\d+\b|·\s*(?:e-?mail|mail|correo|whatsapp|wsp|reuni[oó]n|llamada|tel[eé]fono|chat|slack|tarea|misi[oó]n)\b/i;
+// En reglas.md las líneas no llevan etiqueta: una aprobación o una entrega se reconoce por cómo empieza.
+const NO_ES_CAMBIO_PROPIA = /^(?:aprobad[oa]|aprob[oó]|entregad[oa]|entreg[oó]|confirmad[oa]|confirm[oó]|aprobaci[oó]n\s+(?:del\s+(?:cliente|equipo)|por\s+el\s+cliente)|entrega\s+(?:confirmada|al\s+cliente))\b/i;
 
 // Un nombre corto y estable de cada fuente (el contrato, o cada módulo de uno dividido): la memoria del navegador recuerda por él
 // qué novedades vio la persona, y así no sale a producción la ruta del contrato.
@@ -21,6 +30,14 @@ const esInterna = (item) => {
   return MARCAS_INTERNAS.some((m) => e.startsWith(m) || norm(item.texto).startsWith(m));
 };
 
+// ¿Es una línea que cuenta un cambio de lo que la persona hace en la pantalla? En un contrato BCDD, solo con una etiqueta de cambio y sin
+// rastro de quién lo aprobó o por qué medio; en reglas.md (sin etiquetas), sin ser una aprobación o una entrega.
+function esCambio(item, modo) {
+  if (esInterna(item) || RASTRO_DE_PERSONA.test(item.texto)) return false;
+  if (modo === 'propia') return !NO_ES_CAMBIO_PROPIA.test(`${item.etiqueta ?? ''} ${item.texto}`.trim());
+  return ETIQUETAS_DE_CAMBIO.test(norm(item.etiqueta ?? ''));
+}
+
 const sobrante = /^(?:[\s,;:·.\-–—]|\b(?:y|e|o)\b(?=[\s,]|$))+/i;
 const colgante = /(?:\s+(?:de|del|la|el|los|las|a|al|con|en|y|e|o|que))+[\s,;:·.]*$/i;
 
@@ -28,7 +45,9 @@ const colgante = /(?:\s+(?:de|del|la|el|los|las|a|al|con|en|y|e|o|que))+[\s,;:·
 function textoDeLinea(item) {
   const etiqueta = norm(item.etiqueta ?? '');
   const prefijo = /nuev/.test(etiqueta) ? 'Nuevo' : /elimin/.test(etiqueta) ? 'Se quitó' : 'Cambió';
-  let t = item.texto.replace(RE_ID, ' ').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
+  // Solo la descripción del cambio: lo que sigue a un « · » (quién lo confirmó, cómo, en qué versión) no es para quien usa la pantalla.
+  const descripcion = item.texto.split(/\s·\s/)[0].replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ');
+  let t = descripcion.replace(RE_ID, ' ').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
   t = t.replace(sobrante, '').replace(/\s+([,;.])/g, '$1').replace(colgante, '').trim();
   if (contarPalabras(t) < 2) return null;
   return `${prefijo}: ${/[.!?…]$/.test(t) ? t : `${t}.`}`;
@@ -62,7 +81,7 @@ export function calcularNovedades({ fuentes, journeys, equivalencias = new Map()
       if (entrada.redaccion) continue;
       for (const j of ayuda) {
         const propias = citadas.get(j.id);
-        const lineas = entrada.items.filter((i) => !i.redaccion && !esInterna(i) && i.citas.some((id) => propias.has(id) || propias.has(canon(id))));
+        const lineas = entrada.items.filter((i) => !i.redaccion && esCambio(i, modo) && i.citas.some((id) => propias.has(id) || propias.has(canon(id))));
         if (!lineas.length) continue;
         const textos = [];
         for (const linea of lineas) {

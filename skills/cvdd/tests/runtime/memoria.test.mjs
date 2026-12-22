@@ -111,3 +111,23 @@ test('sin novedades en el bundle no hay nada que ofrecer', () => {
   assert.equal(elegirNovedad({ novedades: null, journeys: JOURNEYS, ruta: '/', memoria: m }), null);
   assert.equal(elegirNovedad({ novedades: undefined, journeys: JOURNEYS, ruta: '/', memoria: m }), null);
 });
+
+// ── v0.4 endurecido (S12) ──────────────────────────────────────────────────────────────────────────────────────────────────────
+test('A10 · usar() rechaza un identificador que no sirve (vacío, null, undefined, de otro tipo) y deja al usuario como estaba', () => {
+  const almacen = almacenFalso();
+  const m = crearMemoria({ almacen: () => almacen, usuario: 'ana' });
+  m.marcarTour('J-01');
+  for (const malo of [undefined, null, '', '   ', NaN, Infinity, true, false, {}, [], () => 'x', Symbol('x'), 10n]) {
+    assert.equal(m.usar(malo), false, String(typeof malo));
+    assert.equal(m.tourCompleto('J-01'), true, 'sigue siendo ana');
+  }
+  assert.deepEqual([...almacen.datos.keys()], ['cvdd:v1:ana:tours'], 'nada se guardó bajo «undefined», «null» ni «»');
+  // Un texto o un número sirven; el espacio de alrededor no cuenta.
+  assert.equal(m.usar(' beto '), true);
+  assert.equal(m.tourCompleto('J-01'), false);
+  m.marcarTour('J-02');
+  assert.equal(m.usar(42), true);
+  m.marcarTour('J-03');
+  assert.deepEqual([...almacen.datos.keys()].sort(), ['cvdd:v1:42:tours', 'cvdd:v1:ana:tours', 'cvdd:v1:beto:tours']);
+  assert.equal(m.usar('ana'), true);
+});
