@@ -1,11 +1,14 @@
 // Fuente de reglas de un proyecto (docs/cvdd.md §4.1 y «Fuente de reglas»): un solo cargador para los
 // dos modos de `fuente:` en cvdd.yaml, así `lint` y `sellar` no saben de dónde salen las reglas.
-//   tipo: bcdd    → el contrato BCDD (bcdd/contrato.md): reglas, requisitos, versión y estado.
+//   tipo: bcdd    → el contrato BCDD (bcdd/contrato.md): reglas, requisitos, versión y estado. Si BCDD lo dividió por
+//                   módulo, el contrato es un índice: las reglas y requisitos salen de los módulos que enlaza y su tabla
+//                   de equivalencias (ID anterior → ID nuevo) permite resolver los ID viejos de un journey.
 //   tipo: propia  → cvdd/reglas.md: las mismas reglas (misma tabla), versión, sin requisitos ni estado.
 // El sello no vive acá: sigue en sello.mjs y vale igual para los dos modos.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseContrato, parseReglas, ContratoError, norm } from './contrato.mjs';
+import { posix } from 'node:path';
+import { leerEquivalencias, leerIndice, parseContrato, parseEncabezado, parseReglas, ContratoError, norm } from './contrato.mjs';
 import { RUTA_CONFIG } from './journey.mjs';
 
 export const ESTADOS_PROPIA = ['Acordada', 'A confirmar', 'Descartada'];
@@ -17,7 +20,8 @@ const NOMBRES = {
 };
 
 // Devuelve { fuente } o, si no se puede usar, { problema: { archivo, mensaje } } (mensaje sin punto final).
-// `fuente`: { modo, ruta, en, version, estado, borrador, reglas: Map, rn: [], requisitos: Map, req: [], cambios, problemas }
+// `fuente`: { modo, ruta, en, version, estado, borrador, reglas: Map, rn: [], requisitos: Map, req: [], equivalencias: Map,
+//   cambios, problemas }  (`equivalencias`: ID anterior → ID nuevo de la tabla de BCDD; vacío en modo propia.)
 // (`cambios`: líneas de «## Cambios» en modo propia, null en bcdd o si falta la sección.)
 // `problemas` son errores del archivo que no impiden revisar los journeys: { archivo, mensaje }.
 export function cargarFuente(raiz, config) {
@@ -30,26 +34,50 @@ export function cargarFuente(raiz, config) {
     return { problema: { archivo: RUTA_CONFIG, mensaje: `no pude leer ${nombre.leer} ${ruta}` } };
   }
   try {
-    return { fuente: tipo === 'bcdd' ? desdeContrato(texto, ruta) : desdeReglas(texto, ruta) };
+    if (tipo !== 'bcdd') return { fuente: desdeReglas(texto, ruta) };
+    const indice = leerIndice(texto);
+    const modulos = [];
+    for (const modulo of indice?.modulos ?? []) {
+      const rutaModulo = posix.join(posix.dirname(ruta), modulo);
+      let textoModulo;
+      try {
+        textoModulo = readFileSync(join(raiz, rutaModulo), 'utf8');
+      } catch {
+        return { problema: { archivo: RUTA_CONFIG, mensaje: `no pude leer el módulo ${rutaModulo}` } };
+      }
+      // Solo cuentan los enlaces a contratos BCDD (`bcdd: 1`); cualquier otro .md enlazado no es un módulo.
+      if (parseEncabezado(textoModulo).bcdd !== 1) continue;
+      try {
+        modulos.push(parseContrato(textoModulo));
+      } catch (e) {
+        if (e instanceof ContratoError) return { problema: { archivo: rutaModulo, mensaje: e.message } };
+        throw e;
+      }
+    }
+    return { fuente: desdeContrato(texto, ruta, indice ? modulos : null) };
   } catch (e) {
     if (!(e instanceof ContratoError)) throw e;
     return { problema: { archivo: ruta, mensaje: e.message } };
   }
 }
 
-function desdeContrato(texto, ruta) {
-  const c = parseContrato(texto);
+// `modulos`: los contratos ya leídos de un contrato dividido por módulo (el archivo es entonces un índice); null si no.
+function desdeContrato(texto, ruta, modulos) {
+  const c = modulos
+    ? { ...parseEncabezado(texto), rn: modulos.flatMap((m) => m.rn), req: modulos.flatMap((m) => m.req) }
+    : parseContrato(texto);
   return {
     modo: 'bcdd',
     ruta,
     en: NOMBRES.bcdd.en,
-    version: c.version,
-    estado: c.estado,
+    version: c.version ?? null,
+    estado: c.estado ?? null,
     borrador: norm(c.estado ?? '') === 'borrador',
     reglas: new Map(c.rn.map((r) => [r.id, r])),
     rn: c.rn,
     requisitos: new Map(c.req.map((q) => [q.id, q])),
     req: c.req,
+    equivalencias: leerEquivalencias(texto),
     cambios: null,
     problemas: [],
   };
@@ -82,7 +110,22 @@ function desdeReglas(texto, ruta) {
     rn: r.rn,
     requisitos: new Map(),
     req: [],
+    equivalencias: new Map(),
     cambios: r.cambios,
     problemas,
   };
 }
+
+// Busca un ID en la fuente. Si no está, lo busca en la tabla de equivalencias de BCDD (solo modo bcdd).
+// Devuelve { item } si existe tal cual, { item, nuevo } si es un ID viejo que la tabla pasa a `nuevo` (y `nuevo` existe),
+// o null si no existe ni en el contrato ni en la tabla.
+function resolver(mapa, equivalencias, id) {
+  const directo = mapa.get(id);
+  if (directo) return { item: directo };
+  const nuevo = equivalencias.get(id);
+  const item = nuevo === undefined ? undefined : mapa.get(nuevo);
+  return item ? { item, nuevo } : null;
+}
+
+export const resolverRegla = (fuente, id) => resolver(fuente.reglas, fuente.equivalencias, id);
+export const resolverRequisito = (fuente, id) => resolver(fuente.requisitos, fuente.equivalencias, id);

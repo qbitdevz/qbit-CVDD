@@ -37,6 +37,7 @@ metadata:
 | Una RN acordada con pantalla (con BCDD) o cualquier RN acordada (modo propia) no tiene journey | Escribir el journey, o declarar el motivo en `sin_mision` |
 | Un proyecto en modo propia suma BCDD | Se corre BCDD Adoptar, que lee `cvdd/reglas.md` y conserva los ID; después se cambia `fuente` a `bcdd` y se agrega `contrato.req` a los journeys. Los sellos no vencen si el texto no cambia |
 | El lint dice «sello no coincide» | La regla cambió: revisar el journey, proponer el cambio y pedir a una persona `cvdd sellar J-NN` |
+| El lint advierte que un ID «pasó a» otro en la tabla de equivalencias | BCDD dividió el contrato por módulo. Proponer cambiar `contrato.rn`, `contrato.req` y la clave de `sello:` al ID nuevo; el sello no vence si el texto de la regla no cambió. No editar `bcdd/` |
 | El lint dice que falta un `ancla` | Agregar `data-cvdd-id` en la interfaz, o corregir el journey |
 | El contrato BCDD está en `borrador` (solo modo bcdd) | Se puede escribir y correr en `test`; no ofrecer misiones al cliente |
 | Piden la misión guiada para el cliente (tour, Driver.js) | Fuera de la v0.1: es la v0.2 |

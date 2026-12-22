@@ -2,7 +2,7 @@
 // los mensajes ya redactados; la CLI decide cómo imprimirlos y el código de salida.
 import { buscarAnclas } from './anclas.mjs';
 import { norm } from './contrato.mjs';
-import { cargarFuente } from './fuente.mjs';
+import { cargarFuente, resolverRegla, resolverRequisito } from './fuente.mjs';
 import { cargarConfig, cargarJourneys, RE_ID_JOURNEY, RUTA_CONFIG } from './journey.mjs';
 import { sellosDeRN } from './sello.mjs';
 import { revisarTexto } from './textos.mjs';
@@ -61,6 +61,8 @@ export function lintProyecto(raiz) {
   const dondeBuscar = config.codigo.join(', ');
 
   const citadas = new Set();
+  // §6.3: el journey cita un ID que BCDD renombró al dividir el contrato; se resuelve con la tabla y se propone el nuevo.
+  const avisoDeEquivalencia = (quien, viejo, nuevo) => W(quien, `cita ${viejo}, que en la tabla de equivalencias de ${fuente.ruta} pasó a ${nuevo}: actualizá el journey al ID nuevo.`);
   for (const entrada of entradas) {
     const j = entrada.journey;
     if (!j) {
@@ -83,12 +85,22 @@ export function lintProyecto(raiz) {
     rns.forEach((rn) => citadas.add(rn));
     if (propia) {
       if (c.req !== undefined && c.req !== null) errorDelJourney(`cita ${c.req}, pero las reglas propias no tienen requisitos: sacá «contrato.req» del journey.`);
-    } else if (typeof c.req === 'string' && !fuente.requisitos.has(c.req)) errorDelJourney(`cita ${c.req}, que no existe en el contrato.`);
+    } else if (typeof c.req === 'string') {
+      const q = resolverRequisito(fuente, c.req);
+      if (!q) errorDelJourney(`cita ${c.req}, que no existe en el contrato.`);
+      else if (q.nuevo) avisoDeEquivalencia(id, c.req, q.nuevo);
+    }
     const existentes = [];
     for (const rn of rns) {
-      const r = fuente.reglas.get(rn);
-      if (!r) errorDelJourney(`cita ${rn}, que no existe en ${fuente.en}.`);
+      const res = resolverRegla(fuente, rn);
+      if (!res) errorDelJourney(`cita ${rn}, que no existe en ${fuente.en}.`);
       else {
+        // Con un ID viejo que la tabla de equivalencias pasó a otro, la regla es la nueva pero se nombra con el ID que cita el journey.
+        const r = res.nuevo ? { ...res.item, id: rn } : res.item;
+        if (res.nuevo) {
+          avisoDeEquivalencia(id, rn, res.nuevo);
+          citadas.add(res.nuevo);
+        }
         existentes.push(r);
         if (ESTADOS_SIN_MISION.includes(norm(r.estado))) {
           errorDelJourney(`cita ${rn}, que está «${r.estado}» en ${fuente.en}; solo las reglas acordadas o vigentes llevan misión.`);
@@ -149,11 +161,14 @@ export function lintProyecto(raiz) {
 
   // Cobertura vista desde los journeys: RN acordada sin journey ni motivo. Con contrato BCDD solo cuentan las RN
   // con pantalla (en un REQ activo); en modo propio no hay REQ que lo diga, así que cuentan todas las acordadas.
+  // El motivo de «sin_mision» escrito con el ID anterior a la división sigue valiendo para el ID nuevo.
+  const conMotivo = (rn) => Object.hasOwn(config.sin_mision, rn)
+    || [...fuente.equivalencias].some(([viejo, nuevo]) => nuevo === rn && Object.hasOwn(config.sin_mision, viejo));
   const conPantalla = new Set(fuente.req.filter((q) => REQ_ACTIVOS.includes(norm(q.estado))).flatMap((q) => q.reglas));
   for (const r of fuente.rn) {
     const estadoRn = norm(r.estado);
     if (!RN_ACTIVAS.includes(estadoRn) || (!propia && !conPantalla.has(r.id))) continue;
-    if (citadas.has(r.id) || Object.hasOwn(config.sin_mision, r.id)) continue;
+    if (citadas.has(r.id) || conMotivo(r.id)) continue;
     W(fuente.ruta, `${r.id} está ${estadoRn} y no tiene journey ni motivo en «sin_mision».`);
   }
 

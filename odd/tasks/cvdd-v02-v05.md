@@ -15,7 +15,7 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 
 | ID | Specs | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 | S1 | gentle-ai-worker, branch feat/cvdd-alinear | pending | — |
+| T1 | S1 | gentle-ai-worker, branch feat/cvdd-alinear | done | see L4 |
 | T2 | S2 | gentle-ai-worker, worktree ../qbit-CVDD-v02, branch feat/cvdd-v0.2 (parallel with T1) | pending | — |
 | T3 | S3 | worker after T2 | pending | — |
 | T4 | S4 | worker after T3 | pending | — |
@@ -26,3 +26,4 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 - **L1** (user): «bcdd ya esta terminado, ahora falta terminar  de alinear y desarrollar cvdd»
 - **L2** (user decisions): Alcance «Todo hasta v0.5»; Tour «Driver.js (Recomendado)»; Build «Plugin de Vite + receta genérica (Recomendado)»; Prueba real «App de demo de Distribuidora Norte (Recomendado)».
 - **L3** (context): CVDD 0.1.0 released (tag v0.1.0, main 7ed3298); BCDD 0.5.0 released.
+- **L4** (T1 evidence): RED 12/15 in test/equivalencias.test.mjs, GREEN 14/14 (one vacuous test removed); `npm test` 243/243; `lint:ejemplo` 0/5; `lint:solo` 0; `test:e2e` J-01 green. No «[BCDD 0.5]» marker left; `qbit-ivd` gone; Driver.js recorded as decided. Differences followed from BCDD: §6.2 only «(redacción)» exists (removed the never-implemented «posible cambio de redacción» lint claim); equivalence table read tolerantly by column name (BCDD fixes no title/columns); BCDD `cobertura.mjs` ignores split contracts, so only `cvdd lint` covers them; delivery evidence lives in the REQ Fuente column as «entregado: nombre · fecha · medio». New warning «! J-01: cita RN-02, que en la tabla de equivalencias de bcdd/contrato.md pasó a VEN-RN-02: actualizá el journey al ID nuevo.» Leftover: comment «el contrato v2 todavía no tiene columna Ejemplo» in the example J-01 (T2 surface).

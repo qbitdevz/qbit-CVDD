@@ -21,7 +21,8 @@ reemplaza: "Especificación Técnica_ Metodología IVU … Gentle-AI.docx" (v1.2
 - Las secciones 4 a 11 son la especificación: formatos, reglas y comportamiento.
 - La sección 12 es la entrega por etapas, la 13 lo pendiente y el Anexo A una prueba en papel sobre el
   contrato de ejemplo de BCDD (Distribuidora Norte).
-- Todo lo marcado **[BCDD 0.5]** depende del formato final que publique BCDD y puede cambiar.
+- Lo que toma de BCDD está alineado con BCDD 0.5.0 (etiqueta `v0.5.0`); lo que BCDD no fija se dice en
+  el lugar donde se usa (por ejemplo, la tabla de equivalencias de ID, sección 6.3).
 
 **Sobre el nombre.** CVDD nació como IVU (Interacción, Validación y Usabilidad). Se renombró para
 seguir la forma de las otras metodologías y decir quién manda: BCDD acuerda con el cliente, CVDD hace
@@ -259,8 +260,9 @@ Sin REQ no hay nada que pasar a *Entregado*, así que la evidencia de una misió
 Un proyecto que empezó solo puede sumar BCDD sin perder nada:
 
 1. Se corre **BCDD Adoptar**, que va a leer `cvdd/reglas.md` como fuente: la sección 3 del contrato nace
-   con las mismas RN, con el mismo ID, texto y ejemplo, así que el sello no cambia. **[BCDD 0.5]** Los
-   estados se pasan así, porque en modo propio una regla la acordó el equipo y no el cliente:
+   con las mismas RN, con el mismo ID, texto y ejemplo, así que el sello no cambia. Los estados se pasan
+   así (es lo que hace BCDD 0.5 en Adoptar), porque en modo propio una regla la acordó el equipo y no el
+   cliente:
 
    | En `cvdd/reglas.md` | En el contrato BCDD |
    |---|---|
@@ -379,20 +381,64 @@ sello:
 
 ### 6.2 Redacción o contenido
 
-**[BCDD 0.5]** BCDD va a marcar en la sección Cambios si un cambio de una regla es de **redacción** o
-de **contenido**:
+BCDD 0.5 marca con **(redacción)** la entrada de Cambios cuando un cambio es solo de forma. En una regla
+o en un ejemplo, la marca solo vale si cambian espacios, mayúsculas o tildes; BCDD no tiene una marca
+«contenido»: todo cambio de una regla o de un ejemplo que no es eso es de contenido.
 
-- **Contenido:** el journey queda vencido. Hay que revisarlo y repetir la misión.
-- **Redacción:** el lint informa "posible cambio de redacción". Una persona confirma con
-  `cvdd sellar J-NN`, que actualiza el sello sin vencer la misión. El agente nunca lo hace solo.
-  `sellar` cambia solo el valor de `regla:` o `ejemplo:` de la regla; nunca el texto de un comentario YAML
-  (`# …`), ni en la línea de la regla ni en ningún otro lugar del bloque `sello:`, en línea o en bloque.
+- **Contenido** (cambió una palabra, un número, un signo): el sello cambia y el journey queda vencido.
+  Hay que revisarlo y repetir la misión.
+- **Redacción** (solo espacios, mayúsculas o tildes): la normalización del sello (sección 6.1) la absorbe
+  y el journey no vence. No hace falta hacer nada.
+- Si una persona revisó un journey vencido y concluye que el cambio no altera lo que se comprueba, lo
+  confirma con `cvdd sellar J-NN`, que actualiza el sello sin repetir la misión. El agente nunca lo hace
+  solo. `sellar` cambia solo el valor de `regla:` o `ejemplo:` de la regla; nunca el texto de un
+  comentario YAML (`# …`), ni en la línea de la regla ni en ningún otro lugar del bloque `sello:`, en
+  línea o en bloque.
 
 ### 6.3 Equivalencia de ID
 
-**[BCDD 0.5]** Cuando BCDD divide un contrato por módulo, los ID cambian (por ejemplo, `RN-02` pasa a
-`VEN-RN-02`) y BCDD publica una tabla de equivalencias. CVDD resuelve los ID viejos con esa tabla, sigue
-validando el sello y el lint propone actualizar el journey al ID nuevo.
+Cuando BCDD divide un contrato por módulo, los ID cambian (por ejemplo, `RN-02` pasa a `VEN-RN-02`) y
+BCDD publica una tabla de equivalencias. CVDD resuelve los ID viejos con esa tabla, sigue validando el
+sello y el lint propone actualizar el journey al ID nuevo.
+
+**Qué hace BCDD 0.5 (`references/redaccion.md`, «Proyectos grandes»).** Si el contrato supera unos 20
+requisitos activos o tiene módulos independientes, `bcdd/contrato.md` queda como **índice** (problema
+general, resultados y una tabla de módulos con su enlace) y cada módulo es un contrato completo,
+`bcdd/<módulo>.md`, con su propio frontmatter `bcdd: 1` y sus ID con prefijo (`VEN-REQ-01`,
+`VEN-RN-01`). Al dividir un contrato existente, **el índice lleva una tabla de equivalencias**
+(«ID anterior → ID nuevo»), y los ID anteriores no se reutilizan. BCDD no fija el título de esa tabla
+ni sus columnas más allá de ese par.
+
+**Cómo la lee CVDD** (solo con `fuente: { tipo: bcdd }`; en modo `propia` no hay tabla ni módulos):
+
+1. Si el archivo del contrato no tiene la sección «Reglas del negocio» y enlaza a archivos `.md`, es un
+   índice: las reglas y los requisitos salen de los módulos enlazados (rutas relativas a la carpeta del
+   contrato y con `bcdd: 1` en su encabezado; cualquier otro `.md` enlazado se ignora). Un módulo
+   enlazado que no se puede leer es un error. La versión y el estado son los del índice.
+2. La tabla de equivalencias se busca en el archivo del contrato (el índice), sin importar su título:
+   es cualquier tabla con una columna cuyo nombre diga *anterior* (o *viejo*, *antes*) y otra que diga
+   *nuevo* (o *ahora*); las demás columnas se ignoran y las filas cuyas dos celdas no son un ID de
+   regla o de requisito (`RN-NN`, `REQ-NN`, con o sin prefijo) se saltean.
+3. Un ID que un journey cita (`contrato.rn`, `contrato.req`) y que no está en el contrato pero sí en
+   la columna «anterior», con un ID nuevo que existe, se resuelve a la regla (o requisito) nueva. Se
+   valida contra ella como siempre: que esté *Acordada* o *Vigente*, el sello y el origen de los datos.
+4. **El sello no cambia de algoritmo.** El journey sigue guardando el sello bajo el ID que cita y se
+   compara con el de la regla nueva: si su texto no cambió con la división, el journey no vence.
+   `cvdd sellar J-NN` también resuelve el ID viejo y conserva la clave del sello.
+5. Por cada ID viejo resuelto, `cvdd lint` da una **advertencia** (no un error):
+
+   ```
+   ! J-01: cita RN-02, que en la tabla de equivalencias de bcdd/contrato.md pasó a VEN-RN-02: actualizá el journey al ID nuevo.
+   ```
+
+   Un ID que no está ni en el contrato ni en la tabla (o que la tabla pasa a un ID que ningún módulo
+   tiene) sigue siendo el error de siempre: «cita RN-99, que no existe en el contrato».
+6. El motivo de `sin_mision` escrito con el ID anterior sigue valiendo para el ID nuevo, y una regla
+   del módulo que un journey cita por su ID viejo cuenta como cubierta.
+
+Para actualizar un journey al ID nuevo, una persona cambia los ID de `contrato.rn` y `contrato.req` y la
+clave del bloque `sello:` (el valor no cambia si el texto de la regla no cambió) y deja de ver la
+advertencia.
 
 ## 7. Ejecutores y entornos
 
@@ -519,9 +565,11 @@ comprobación no es concluyente; si la comprobación falla, el resultado es "no 
 
 En modo `propia` el bloque `contrato` apunta a `cvdd/reglas.md` y no lleva `req` (sección 4.2).
 
-**[BCDD 0.5]** Al pasar un REQ a *Entregado*, BCDD registra por requisito: quién · fecha · medio,
-por ejemplo `misión CVDD J-01 · cvdd/aceptaciones/2026-04-02-J-01.json`. No se usa `aprobado_cliente`,
-que aprueba la versión entera del contrato.
+Al pasar un REQ a *Entregado*, BCDD 0.5 suma a la columna *Fuente* del requisito
+`entregado: nombre · fecha · medio`, y el medio puede ser una misión de CVDD:
+`entregado: Marta Gómez · 2026-04-02 · misión CVDD J-01 · cvdd/aceptaciones/2026-04-02-J-01.json`. Lo
+confirma una persona; el agente no lo infiere. No se usa `aprobado_cliente`, que aprueba la versión
+entera del contrato.
 
 La evidencia es un registro interno verificable con git, no un certificado legal. Si un proyecto
 necesita valor legal, se agrega un sello de tiempo externo; queda fuera de esta versión.
@@ -649,8 +697,11 @@ Detalles de v0.1:
   pueda leer) `sellar` los muestra, sale con 1 y no escribe nada. El valor `sha256:` que hay en el
   journey se busca tal cual, aunque esté mal escrito.
 
-**[BCDD 0.5]** La cobertura vista desde el contrato la da `scripts/cobertura.mjs` de BCDD, de solo
-lectura. `cvdd lint` da la vista desde los journeys. Los dos tienen que coincidir.
+La cobertura vista desde el contrato la da `scripts/cobertura.mjs` de BCDD 0.5, de solo lectura: informa
+qué reglas *Acordadas* o *Vigentes* tienen un journey, cuáles no y cuáles vencieron. `cvdd lint` da la
+vista desde los journeys. Los dos tienen que coincidir en un contrato de un solo archivo. En un contrato
+dividido por módulo solo `cvdd lint` la da completa: `cobertura.mjs` lee un único contrato y no usa la
+tabla de equivalencias (sección 6.3).
 
 ## 12. Entrega por etapas
 
@@ -666,12 +717,11 @@ Cada etapa aporta valor sola. Si el proyecto se detiene en v0.1, igual queda alg
 
 ## 13. Pendiente
 
-- **[BCDD 0.5]** Formato final de las columnas *Ejemplo*, de la evidencia por requisito y de la tabla
-  de equivalencias de ID. BCDD avisa cuando esté.
-- Elegir Driver.js o React Joyride para el runner (ambas MIT; Shepherd.js e Intro.js son AGPL con
-  licencia comercial y se descartan).
 - Primer proyecto real donde probarlo. Hasta entonces, el Anexo A es la única prueba.
-- Nombre del repositorio: la carpeta se llama `qbit-ivd`, la metodología CVDD.
+
+Decidido: el runner de tour y misión usa **Driver.js** (MIT; Shepherd.js e Intro.js son AGPL con
+licencia comercial y se descartan). React Joyride (MIT) queda solo como alternativa para aplicaciones
+React.
 
 ## 14. Qué se descartó del documento original y por qué
 
@@ -690,7 +740,9 @@ Cada etapa aporta valor sola. Si el proyecto se detiene en v0.1, igual queda alg
 
 ## Anexo A. Prueba en papel: Distribuidora Norte
 
-Sobre `skills/bcdd/assets/ejemplo-contrato.md` de BCDD (versión 2, estado borrador).
+Sobre `skills/bcdd/assets/ejemplo-contrato.md` de BCDD (versión 2, estado borrador), en la forma que
+tenía antes de que BCDD 0.5 sumara la columna *Ejemplo* (la copia está en
+`ejemplos/distribuidora-norte/bcdd/contrato.md`).
 
 ### A.1 Qué lleva misión
 
@@ -723,7 +775,7 @@ contrato:
   rn: [RN-02]
 sello:
   RN-02: { regla: "sha256:0d21927f8dce" }
-datos_origen: propuesto-por-agente   # el contrato v2 todavía no tiene columna Ejemplo
+datos_origen: propuesto-por-agente   # el contrato de esta prueba no tiene columna Ejemplo
 datos:
   vendedor: "Lucas Ferreyra"
   comprador: { nombre: "Almacén Sur", credito_disponible: 50000 }
@@ -755,7 +807,7 @@ limites:
   errores_tolerados: 1
 ```
 
-Cuando BCDD 0.5 agregue la columna *Ejemplo* y el cliente apruebe uno para RN-02, `datos_origen` pasa a
+Con la columna *Ejemplo* de BCDD 0.5, cuando el cliente apruebe uno para RN-02, `datos_origen` pasa a
 `ejemplo-aprobado`, los datos salen de ese ejemplo y el sello incluye también el hash del ejemplo.
 
 ### A.3 Comprobación del sello
