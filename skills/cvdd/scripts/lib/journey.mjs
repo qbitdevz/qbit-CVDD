@@ -34,6 +34,12 @@ function leerYaml(abs) {
 
 export const RUTA_CONFIG = 'cvdd/cvdd.yaml';
 
+// Same-origin path (docs/cvdd.md §5.1): one leading «/», never «//» or «/\», no backslash and no control
+// character (the URL parser drops tabs and newlines, so «/<tab>/host» would read as «//host»).
+export function esRutaDelSitio(ruta) {
+  return typeof ruta === 'string' && ruta.startsWith('/') && !/^\/[\\/]/.test(ruta) && !/[\\\u0000-\u001f\u007f]/.test(ruta);
+}
+
 export function cargarConfig(raiz) {
   const abs = join(raiz, RUTA_CONFIG);
   const problemas = [];
@@ -135,8 +141,13 @@ export function validarJourney(data, roles) {
     p('forma', `datos_origen «${data.datos_origen}» inválido (${ORIGENES.join(' o ')})`);
   }
 
-  if (data.ruta !== undefined && !(typeof data.ruta === 'string' && data.ruta.startsWith('/'))) {
-    p('forma', `ruta «${data.ruta}» inválida (tiene que empezar con /)`);
+  if (data.ruta !== undefined) {
+    if (!(typeof data.ruta === 'string' && data.ruta.startsWith('/'))) {
+      p('forma', `ruta «${data.ruta}» inválida (tiene que empezar con /)`);
+    } else if (!esRutaDelSitio(data.ruta)) {
+      // «//host/» y «/\host/» los lee el navegador como otro sitio: la ruta no puede sacar al journey del entorno.
+      p('forma', `ruta «${data.ruta}» inválida (tiene que ser una ruta de este sitio: una sola / al principio, sin \\ ni caracteres de control)`);
+    }
   }
 
   if (!Array.isArray(data.pasos) || data.pasos.length === 0) p('forma', 'falta el campo «pasos» (lista de pasos)');

@@ -19,7 +19,7 @@ The full specification (in Spanish) is [`docs/cvdd.md`](docs/cvdd.md).
 
 ## Install
 
-Requires Node.js ≥ 22. The CLI has no runtime dependencies.
+Requires Node.js ≥ 22 (Node 20 is end-of-life, and `npm test` passes a glob to `node --test`, which Node 20 does not expand). The CLI has no runtime dependencies.
 
 1. Copy `skills/cvdd/` into your agent's skills folder (for example `~/.claude/skills/cvdd`,
    `~/.agents/skills/cvdd` or `.pi/skills/cvdd`), or clone this repository and point to it.

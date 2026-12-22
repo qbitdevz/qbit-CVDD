@@ -8,10 +8,10 @@
 // How production is configured (any of these, merged):
 //   · env CVDD_URL_PRODUCCION — comma/space separated URLs or hostnames;
 //   · option `produccion` (string or list) — the runner passes the `produccion:` key of cvdd.yaml.
-// Matching is by hostname (scheme, port and path are ignored: http://x and https://x:8443 are
-// the same machine). URLs are read with the WHATWG parser, the same one fetch and page.goto use, so
+// Matching is by hostname (scheme, port, path, any trailing dots and case are ignored: http://x and
+// https://x:8443 are the same machine; «[::ffff:a.b.c.d]» is read as the IPv4 a.b.c.d). URLs are read with the WHATWG parser, the same one fetch and page.goto use, so
 // «https:/host» and «https:\\host» are https://host here too. Fail closed: an environment that is
-// not loopback (localhost, 127.0.0.0/8, ::1) is refused when no production URL is declared at all,
+// not loopback (localhost, 127.0.0.0/8, ::1, and ::ffff:127.x as 127.x) is refused when no production URL is declared at all,
 // and a declaration that is not a valid URL or hostname is an error, never an empty list.
 import { pathToFileURL } from 'node:url';
 import { isAbsolute } from 'node:path';
@@ -32,10 +32,22 @@ function aLista(v) {
   throw new ProduccionError(`${ERROR_TIPO} No se creó nada.`);
 }
 
-const limpiar = (h) => h.toLowerCase().replace(/\.$/, '');
+// Canonical host: lower case, no trailing dots (any number), and IPv4-mapped IPv6 read as its IPv4.
+// The WHATWG parser writes «[::ffff:127.0.0.1]» as «[::ffff:7f00:1]»; both reach 127.0.0.1.
+function limpiar(h) {
+  const host = h.toLowerCase().replace(/\.+$/, '');
+  const hex = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
+  if (hex) {
+    const n = (parseInt(hex[1], 16) << 16) | parseInt(hex[2], 16);
+    return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+  }
+  const punteado = /^\[::ffff:(\d{1,3}(?:\.\d{1,3}){3})\]$/.exec(host);
+  return punteado ? punteado[1] : host;
+}
 
-// Hostname as fetch would reach it, or null when the text is not a usable http(s) address.
-function hostDe(texto) {
+// Host as fetch would reach it and whether the text carried an explicit http(s) scheme;
+// null when the text is not a usable http(s) address.
+function analizar(texto) {
   const t = String(texto).trim();
   if (t === '') return null;
   let u = null;
@@ -44,7 +56,7 @@ function hostDe(texto) {
   } catch {
     u = null;
   }
-  if (u && (u.protocol === 'http:' || u.protocol === 'https:')) return u.hostname ? limpiar(u.hostname) : null;
+  if (u && (u.protocol === 'http:' || u.protocol === 'https:')) return u.hostname ? { host: limpiar(u.hostname), esquema: true } : null;
   // «ftp://…» or a broken «https://a;https://b»: never guess a host for it.
   if (t.includes('://')) return null;
   // No scheme: «prod.example.com», «localhost:4173», «127.0.0.1:4173».
@@ -53,14 +65,21 @@ function hostDe(texto) {
   } catch {
     return null;
   }
-  return u.hostname ? limpiar(u.hostname) : null;
+  return u.hostname ? { host: limpiar(u.hostname), esquema: false } : null;
 }
 
-// A declared production host must look like a real machine: a dotted DNS name, an IP or localhost.
-// A single word («yes», «garbage») or a host the URL parser tolerates but DNS does not
-// («a.example;https» from a list joined with «;») is a configuration mistake, not production.
-const hostDeclarable = (h) =>
-  h === 'localhost' || /^\[[0-9a-f:.]+\]$/.test(h) || (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h));
+const hostDe = (texto) => analizar(texto)?.host ?? null;
+
+// A declared production host must look like a real machine: a dotted DNS name (letters, digits, «-» and
+// «_»), an IP or localhost. A single word is accepted only when written as a full http(s) URL
+// («http://app-prod:3000», «https://intranet»); bare («yes», «prod», «garbage») it is a configuration
+// mistake, and so is a host the URL parser tolerates but DNS does not («a.example;https» from a list
+// joined with «;»).
+function declarable({ host, esquema }) {
+  if (host === 'localhost' || /^\[[0-9a-f:.]+\]$/.test(host)) return true;
+  if (/^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/.test(host)) return true;
+  return esquema && /^[a-z0-9_-]+$/.test(host);
+}
 
 export function urlsProduccion({ produccion, env = process.env } = {}) {
   return [...aLista(produccion), ...aLista(env.CVDD_URL_PRODUCCION)].map((s) => String(s).trim()).filter(Boolean);
@@ -76,11 +95,11 @@ export function verificarNoProduccion(entorno, { produccion, env = process.env }
   if (!host) throw new ProduccionError(`no se puede crear nada: la URL del entorno no es válida («${entorno ?? ''}»).`);
   const declaradas = urlsProduccion({ produccion, env });
   for (const p of declaradas) {
-    const hp = hostDe(p);
-    if (hp === null || !hostDeclarable(hp)) {
+    const d = analizar(p);
+    if (d === null || !declarable(d)) {
       throw new ProduccionError(`la URL de producción declarada no es válida («${p}»). No se creó nada.`);
     }
-    if (hp === host) {
+    if (d.host === host) {
       throw new ProduccionError(`CVDD no se ejecuta contra producción (${entorno}). No se creó nada.`);
     }
   }

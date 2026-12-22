@@ -10,8 +10,8 @@
 import { test, expect } from '@playwright/test';
 import { resolve } from 'node:path';
 import { cargarConfig, cargarJourneys } from '../lib/journey.mjs';
-import { traducirJourney, urlInicio, mensajeComprobacion, mensajePaso, problemasPlan } from './traducir.mjs';
-import { cargarAdaptador, verificarNoProduccion } from './siembra.mjs';
+import { traducirJourney, mensajeComprobacion, mensajePaso, problemasPlan } from './traducir.mjs';
+import { ejecutarJourney } from './ejecutar.mjs';
 
 const raiz = resolve(process.env.CVDD_RAIZ ?? process.cwd());
 const { config, problemas: problemasConfig } = cargarConfig(raiz);
@@ -51,55 +51,38 @@ for (const entrada of entradas) {
       { type: 'contrato', description: `v${plan.version} · ${plan.cita}` },
     ],
   }, async ({ page, baseURL }) => {
-    const entorno = process.env.CVDD_ENTORNO ?? baseURL;
-    // The journey drives a browser that clicks and submits: never against production, even with no
-    // seeding adapter. Both the seeded environment and the address the browser opens are checked.
-    for (const url of new Set([entorno, baseURL].filter(Boolean))) {
-      verificarNoProduccion(url, { produccion: config.produccion });
-    }
-    const siembra = rutaSiembra
-      ? await cargarAdaptador({ ruta: rutaSiembra, entorno, produccion: config.produccion })
-      : null;
-    const sesion = siembra ? await siembra.crear(journey) : null;
-    let fallo = null;
-    try {
-      await page.goto(urlInicio(plan.ruta, sesion?.acceso));
-
-      for (const paso of plan.pasos) {
-        const el = page.locator(paso.selector);
-        await expect(el, mensajePaso(plan, paso, 'no se ve')).toBeVisible();
-        if (paso.accion === 'click') await el.click();
-        else if (paso.accion === 'cambio') {
-          const etiqueta = await el.evaluate((n) => n.tagName.toLowerCase());
-          if (etiqueta === 'select') await el.selectOption(paso.valor);
-          else if (etiqueta === 'input' || etiqueta === 'textarea') await el.fill(paso.valor);
-          else throw new Error(mensajePaso(plan, paso, `el evento cambio no aplica a <${etiqueta}>:`));
+    await ejecutarJourney({
+      journey,
+      plan,
+      entorno: process.env.CVDD_ENTORNO ?? baseURL,
+      baseURL,
+      produccion: config.produccion,
+      rutaSiembra,
+      abrir: (url) => page.goto(url),
+      recorrer: async () => {
+        for (const paso of plan.pasos) {
+          const el = page.locator(paso.selector);
+          await expect(el, mensajePaso(plan, paso, 'no se ve')).toBeVisible();
+          if (paso.accion === 'click') await el.click();
+          else if (paso.accion === 'cambio') {
+            const etiqueta = await el.evaluate((n) => n.tagName.toLowerCase());
+            if (etiqueta === 'select') await el.selectOption(paso.valor);
+            else if (etiqueta === 'input' || etiqueta === 'textarea') await el.fill(paso.valor);
+            else throw new Error(mensajePaso(plan, paso, `el evento cambio no aplica a <${etiqueta}>:`));
+          }
+          // `visible`: the visibility assertion above is the step.
         }
-        // `visible`: the visibility assertion above is the step.
-      }
 
-      for (const c of plan.comprobaciones) {
-        const el = page.locator(c.selector);
-        const msg = mensajeComprobacion(plan, c);
-        // Attached first: a missing element must not make a no_contiene check pass vacuously.
-        await expect(el, msg).toBeAttached();
-        if (c.tipo === 'contiene') await expect(el, msg).toContainText(c.texto);
-        else await expect(el, msg).not.toContainText(c.texto);
-      }
-    } catch (e) {
-      fallo = e;
-      throw e;
-    } finally {
-      if (sesion) {
-        try {
-          await siembra.descartar(sesion.id);
-        } catch (e) {
-          // The rule failure is the runner's main output: a cleanup error must not replace it.
-          if (!fallo) throw e;
-          console.warn(`CVDD: no se pudo descartar el espacio ${sesion.id}: ${e.message}`);
+        for (const c of plan.comprobaciones) {
+          const el = page.locator(c.selector);
+          const msg = mensajeComprobacion(plan, c);
+          // Attached first: a missing element must not make a no_contiene check pass vacuously.
+          await expect(el, msg).toBeAttached();
+          if (c.tipo === 'contiene') await expect(el, msg).toContainText(c.texto);
+          else await expect(el, msg).not.toContainText(c.texto);
         }
-      }
-    }
+      },
+    });
   });
 }
 

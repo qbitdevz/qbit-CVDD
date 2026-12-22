@@ -96,3 +96,21 @@ test('urlInicio: sin acceso devuelve la ruta; con acceso conserva ?tenant y apli
 test('urlInicio: un acceso que no es URL absoluta falla con mensaje claro', () => {
   assert.throws(() => urlInicio('/', '/?tenant=1'), /no es una URL absoluta/);
 });
+
+test('urlInicio: una ruta con // o \\ no cambia de host (decisión: se neutraliza, no se lanza)', () => {
+  const acceso = 'http://127.0.0.1:4173/?tenant=x';
+  const casos = {
+    '//pedidos.example.com/': 'http://127.0.0.1:4173/pedidos.example.com/?tenant=x',
+    '/\\pedidos.example.com/': 'http://127.0.0.1:4173/pedidos.example.com/?tenant=x',
+    '\\\\pedidos.example.com/': 'http://127.0.0.1:4173/pedidos.example.com/?tenant=x',
+    '/\t/pedidos.example.com/': 'http://127.0.0.1:4173/pedidos.example.com/?tenant=x',
+    '///pedidos.example.com': 'http://127.0.0.1:4173/pedidos.example.com?tenant=x',
+  };
+  for (const [ruta, esperado] of Object.entries(casos)) {
+    assert.equal(urlInicio(ruta, acceso), esperado, JSON.stringify(ruta));
+    assert.equal(new URL(urlInicio(ruta, acceso)).origin, 'http://127.0.0.1:4173', JSON.stringify(ruta));
+  }
+  // Sin acceso también: lo que sale es una ruta de este sitio, nunca «//host».
+  assert.equal(urlInicio('//pedidos.example.com/', undefined), '/pedidos.example.com/');
+  assert.equal(urlInicio('/pedidos?x=1#a', undefined), '/pedidos?x=1#a');
+});

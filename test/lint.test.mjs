@@ -261,6 +261,18 @@ describe('errores (exit 1)', () => {
     });
   });
 
+  test('una ruta de inicio que saldría del sitio (//host, /\\host, esquema) es un error (S6)', () => {
+    for (const ruta of ['//127.0.0.2:4173/', '/\\host/', '/a\\b', '///x', '"/\\thost/"']) {
+      const yaml = ruta.startsWith('"') ? ruta : JSON.stringify(ruta);
+      const j = reemplazar(JOURNEY, 'datos_origen:', `ruta: ${yaml}\ndatos_origen:`);
+      const mostrado = ruta.startsWith('"') ? '/\thost/' : ruta;
+      esperar(lint(proyecto({ journey: j })), {
+        code: 1,
+        stdout: salida({ errores: [`J-01: ruta «${mostrado}» inválida (tiene que ser una ruta de este sitio: una sola / al principio, sin \\ ni caracteres de control).`] }),
+      });
+    }
+  });
+
   test('una ruta de inicio válida se acepta (S2)', () => {
     esperar(lint(proyecto({ journey: reemplazar(JOURNEY, 'datos_origen:', 'ruta: /pedidos\ndatos_origen:') })), { code: 0, stdout: salida() });
   });

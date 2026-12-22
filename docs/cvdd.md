@@ -167,7 +167,7 @@ Un journey es un recorrido de un rol que comprueba una o más reglas de un requi
 | `contrato.version` | Sí | Versión del contrato con la que se escribió el journey. |
 | `contrato.req` | Sí | El REQ que este journey comprueba. |
 | `contrato.rn` | Sí | Lista de RN que el journey hace actuar. |
-| `ruta` | No | Ruta donde empieza el recorrido, relativa al sitio (por ejemplo `/pedidos`). Empieza con `/`; por defecto, `/`. |
+| `ruta` | No | Ruta donde empieza el recorrido, relativa al sitio (por ejemplo `/pedidos`). Es una ruta de este sitio, nunca una dirección: empieza con una sola `/` (no `//` ni `/\`), sin `\` ni caracteres de control; por defecto, `/`. `cvdd lint` y el runner la rechazan si no. |
 | `sello` | Sí | Hash normalizado del texto de cada RN citada (y de su Ejemplo, si se usa). Ver sección 6. |
 | `datos` | Sí | Los datos de prueba que se siembran antes de empezar. |
 | `datos_origen` | Sí | `ejemplo-aprobado` si salen de la columna Ejemplo aprobada, o `propuesto-por-agente`. |
@@ -286,7 +286,10 @@ producción: si la URL del entorno es la de producción, falla antes de crear na
 En la v0.1 la guarda funciona así:
 
 - Las URLs de producción salen de `produccion` en `cvdd.yaml` y de `CVDD_URL_PRODUCCION`.
-- Se comparan por nombre de host: otro esquema, puerto o mayúsculas siguen siendo producción.
+- Se comparan por nombre de host: otro esquema, puerto, mayúsculas o cualquier cantidad de puntos finales
+  (`pedidos.example.com..`) siguen siendo producción. Una IPv6 mapeada a IPv4 (`[::ffff:127.0.0.1]`,
+  `[::ffff:7f00:1]`) se lee como su IPv4: con `http://127.0.0.1:P` declarado es producción, y sin
+  declaración vale como entorno local, igual que `127.0.0.1`.
 - Falla cerrada: si no hay ninguna URL de producción declarada, solo se permite un entorno local
   (`localhost`, `127.0.0.0/8`, `::1`).
 - El runner envuelve todo adaptador y comprueba antes de `crear` y antes de `descartar`; el adaptador
@@ -294,8 +297,17 @@ En la v0.1 la guarda funciona así:
 - El runner también comprueba sin adaptador, antes de abrir el navegador: un journey hace clics y envía
   formularios, así que nunca corre contra producción.
 - Las URLs se leen como las lee el navegador: «https:/host» es «https://host».
-- Una declaración de producción que no es una URL o un nombre de host válido («yes», «garbage», una
-  lista separada por «;») es un error, no una lista vacía.
+- Una declaración de producción que no es una URL o un nombre de host válido («yes», «prod», «garbage»,
+  una lista separada por «;») es un error, no una lista vacía. Los nombres con guion bajo
+  (`pedidos_api.example.com`) valen. Un host de una sola palabra (`http://app-prod:3000`,
+  `https://intranet`) vale como producción solo si se escribe como URL completa con `http://` o
+  `https://`; sin esquema, una palabra suelta es un error.
+- Antes de abrir el navegador el runner comprueba también el `acceso` que devuelve el adaptador (y
+  descarta el espacio igual si es de producción), y la URL final que se abre: tiene que ser del mismo
+  origen que el `acceso` (o del entorno, sin adaptador). Una `ruta` con `//host/` o `/\host/` no sale
+  del entorno: `cvdd lint` la rechaza y el runner la reduce a una ruta de este sitio.
+- Si la regla falla y además falla el descarte del espacio, sale el error de la regla y el del descarte
+  se avisa; si la regla pasó, el error del descarte se lanza.
 - El runner busca el adaptador en `CVDD_SIEMBRA` y, si no está, en `siembra` de `cvdd.yaml`.
 
 ### 7.3 Activación en el build

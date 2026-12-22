@@ -16,11 +16,22 @@ export function tituloTest(journey) {
   return `${journey.id} · ${journey.titulo} · ${citaContrato(journey)}`;
 }
 
+// A journey `ruta` is a path of the site under test, never an address (docs/cvdd.md §5.1). `cvdd lint`
+// rejects «//host/» and «/\host/»; this is the second layer: whatever reaches the runner is cut down
+// to a path, so «//pedidos.example.com/» becomes «/pedidos.example.com/» on the same host instead of
+// sending the browser to another machine. Tabs and newlines go first: the URL parser drops them, so
+// «/<tab>/host» would read as «//host».
+export function rutaDelSitio(ruta) {
+  const r = String(ruta ?? '/').replace(/[\t\n\r]/g, '');
+  return `/${r.replace(/^[\\/]+/, '')}`;
+}
+
 // Start URL: the journey's `ruta` (default "/") resolved against the tenant `acceso` returned by the
 // seeding adapter. Query parameters of `acceso` (e.g. ?tenant=<id>) are kept unless `ruta` sets them.
-// Without `acceso` the ruta is used as is (Playwright resolves it against baseURL).
+// Without `acceso` the ruta is used as is, as a path (the runner resolves it against the environment).
+// Throws if the result would leave the origin of `acceso`.
 export function urlInicio(ruta, acceso) {
-  const r = ruta ?? '/';
+  const r = rutaDelSitio(ruta);
   if (acceso === undefined || acceso === null) return r;
   let base;
   try {
@@ -29,6 +40,7 @@ export function urlInicio(ruta, acceso) {
     throw new Error(`el acceso devuelto por la siembra no es una URL absoluta: «${acceso}»`);
   }
   const url = new URL(r, base);
+  if (url.origin !== base.origin) throw new Error(`la ruta «${ruta}» saca al navegador del entorno (${base.origin}).`);
   for (const [k, v] of base.searchParams) if (!url.searchParams.has(k)) url.searchParams.set(k, v);
   return url.href;
 }
