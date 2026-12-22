@@ -291,6 +291,11 @@ En la v0.1 la guarda funciona así:
   (`localhost`, `127.0.0.0/8`, `::1`).
 - El runner envuelve todo adaptador y comprueba antes de `crear` y antes de `descartar`; el adaptador
   del proyecto puede comprobar además por su cuenta.
+- El runner también comprueba sin adaptador, antes de abrir el navegador: un journey hace clics y envía
+  formularios, así que nunca corre contra producción.
+- Las URLs se leen como las lee el navegador: «https:/host» es «https://host».
+- Una declaración de producción que no es una URL o un nombre de host válido («yes», «garbage», una
+  lista separada por «;») es un error, no una lista vacía.
 - El runner busca el adaptador en `CVDD_SIEMBRA` y, si no está, en `siembra` de `cvdd.yaml`.
 
 ### 7.3 Activación en el build

@@ -19,7 +19,7 @@ The full specification (in Spanish) is [`docs/cvdd.md`](docs/cvdd.md).
 
 ## Install
 
-Requires Node.js ≥ 20. The CLI has no runtime dependencies.
+Requires Node.js ≥ 22. The CLI has no runtime dependencies.
 
 1. Copy `skills/cvdd/` into your agent's skills folder (for example `~/.claude/skills/cvdd`,
    `~/.agents/skills/cvdd` or `.pi/skills/cvdd`), or clone this repository and point to it.
@@ -72,10 +72,11 @@ Use `ejemplos/distribuidora-norte/playwright.config.mjs` as the template: it poi
 | `CVDD_RAIZ` | Folder that contains `cvdd/` |
 | `CVDD_SIEMBRA` | Seeding adapter module (falls back to `siembra` in `cvdd.yaml`) |
 | `CVDD_ENTORNO` | Environment URL (falls back to Playwright's `baseURL`) |
-| `CVDD_URL_PRODUCCION` | Production URL(s); seeding refuses to run there |
+| `CVDD_URL_PRODUCCION` | Production URL(s); journeys and seeding refuse to run there |
 
 The seeding adapter exports `crear(journey) → { acceso, id }` and `descartar(id)` (spec §7.2). The
-guard fails closed: with no production URL declared, only a local environment is allowed.
+guard fails closed: with no production URL declared, only a local environment is allowed, and a
+production setting that is not a valid URL or hostname is an error. It applies even with no adapter.
 
 ## Example
 

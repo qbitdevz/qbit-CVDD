@@ -87,7 +87,7 @@ test('urlsProduccion mezcla la opción y la variable de entorno', () => {
 
 test('cargarAdaptador rechaza rutas relativas y módulos sin crearAdaptador', async () => {
   await assert.rejects(cargarAdaptador({ ruta: 'app/siembra.mjs', entorno: 'http://127.0.0.1:1', env: SIN_ENV }), /absoluta/);
-  await assert.rejects(cargarAdaptador({ ruta: join(AQUI, 'traducir.test.mjs'), entorno: 'http://127.0.0.1:1', env: SIN_ENV }), /crearAdaptador/);
+  await assert.rejects(cargarAdaptador({ ruta: join(AQUI, 'fixtures/modulos/sin-crear-adaptador.mjs'), entorno: 'http://127.0.0.1:1', env: SIN_ENV }), /crearAdaptador/);
 });
 
 test('adaptador de la demo: crea un espacio efímero con los datos y lo descarta', async () => {

@@ -3,20 +3,21 @@
 //
 // Configuration (env, set by ejemplos/distribuidora-norte/playwright.config.mjs):
 //   CVDD_RAIZ            project root that contains cvdd/ (default: current directory)
-//   CVDD_SIEMBRA         absolute path of the seeding adapter (default: `siembra` of cvdd.yaml, relative to the root)
+//   CVDD_SIEMBRA         path of the seeding adapter, resolved against the current directory
+//                        (default: `siembra` of cvdd.yaml, relative to the root)
 //   CVDD_ENTORNO         URL the adapter seeds (default: Playwright baseURL)
-//   CVDD_URL_PRODUCCION  production URL(s); the adapter never runs against them (see siembra.mjs)
+//   CVDD_URL_PRODUCCION  production URL(s); no journey runs against them, with or without an adapter
 import { test, expect } from '@playwright/test';
 import { resolve } from 'node:path';
 import { cargarConfig, cargarJourneys } from '../lib/journey.mjs';
-import { traducirJourney, urlInicio, mensajeComprobacion, mensajePaso } from './traducir.mjs';
-import { cargarAdaptador } from './siembra.mjs';
+import { traducirJourney, urlInicio, mensajeComprobacion, mensajePaso, problemasPlan } from './traducir.mjs';
+import { cargarAdaptador, verificarNoProduccion } from './siembra.mjs';
 
 const raiz = resolve(process.env.CVDD_RAIZ ?? process.cwd());
 const { config, problemas: problemasConfig } = cargarConfig(raiz);
 const entradas = config ? cargarJourneys(raiz, config) : [];
 
-const rutaSiembra = process.env.CVDD_SIEMBRA ?? (typeof config?.siembra === 'string' ? resolve(raiz, config.siembra) : null);
+const rutaSiembra = process.env.CVDD_SIEMBRA ? resolve(process.env.CVDD_SIEMBRA) : (typeof config?.siembra === 'string' ? resolve(raiz, config.siembra) : null);
 
 function falla(titulo, lineas) {
   test(titulo, () => {
@@ -38,6 +39,11 @@ for (const entrada of entradas) {
   if (!journey.modos.includes('test')) continue;
   const plan = traducirJourney(journey);
   registrados++;
+  const problemas = problemasPlan(plan);
+  if (problemas.length) {
+    falla(plan.titulo, problemas);
+    continue;
+  }
 
   test(plan.titulo, {
     annotation: [
@@ -46,10 +52,16 @@ for (const entrada of entradas) {
     ],
   }, async ({ page, baseURL }) => {
     const entorno = process.env.CVDD_ENTORNO ?? baseURL;
+    // The journey drives a browser that clicks and submits: never against production, even with no
+    // seeding adapter. Both the seeded environment and the address the browser opens are checked.
+    for (const url of new Set([entorno, baseURL].filter(Boolean))) {
+      verificarNoProduccion(url, { produccion: config.produccion });
+    }
     const siembra = rutaSiembra
       ? await cargarAdaptador({ ruta: rutaSiembra, entorno, produccion: config.produccion })
       : null;
     const sesion = siembra ? await siembra.crear(journey) : null;
+    let fallo = null;
     try {
       await page.goto(urlInicio(plan.ruta, sesion?.acceso));
 
@@ -74,8 +86,19 @@ for (const entrada of entradas) {
         if (c.tipo === 'contiene') await expect(el, msg).toContainText(c.texto);
         else await expect(el, msg).not.toContainText(c.texto);
       }
+    } catch (e) {
+      fallo = e;
+      throw e;
     } finally {
-      if (sesion) await siembra.descartar(sesion.id);
+      if (sesion) {
+        try {
+          await siembra.descartar(sesion.id);
+        } catch (e) {
+          // The rule failure is the runner's main output: a cleanup error must not replace it.
+          if (!fallo) throw e;
+          console.warn(`CVDD: no se pudo descartar el espacio ${sesion.id}: ${e.message}`);
+        }
+      }
     }
   });
 }

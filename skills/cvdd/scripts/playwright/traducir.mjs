@@ -72,3 +72,13 @@ export function mensajeComprobacion(plan, c) {
 export function mensajePaso(plan, p, detalle) {
   return `${plan.id} (${plan.cita}): paso ${p.n} — ${detalle} «${p.ancla}».`;
 }
+
+// Problems that make a plan unrunnable. A journey with no usable check would pass without
+// proving any rule, so the runner turns these into a failing test.
+export function problemasPlan(plan) {
+  const problemas = [];
+  if (plan.comprobaciones.length === 0) {
+    problemas.push(`${plan.id}: no tiene ninguna comprobación con «contiene» o «no_contiene»; sin comprobación el test no prueba ninguna regla.`);
+  }
+  return problemas;
+}

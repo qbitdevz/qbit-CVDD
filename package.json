@@ -9,7 +9,7 @@
     "cvdd": "./skills/cvdd/scripts/cvdd.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs \"skills/cvdd/tests/playwright/*.test.mjs\"",
