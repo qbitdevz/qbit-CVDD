@@ -9,7 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { principal } from '../../scripts/agente.mjs';
+import { principal, salidaForzada } from '../../scripts/agente.mjs';
 import { crearProveedorGuion } from './proveedor-guion.mjs';
 import { carpetaTemporal, copiarEjemplo, escribir, journeyYaml, limpiar, reemplazar, RAIZ_REPO } from './helpers.mjs';
 
@@ -522,5 +522,180 @@ describe('con el proveedor de verdad y un fetch que falla (nunca llega a la red)
     assert.equal(codigo, 1);
     assert.match(r.error, /anthropic respondió HTTP 401 \(authentication_error\): invalid x-api-key \[clave oculta\]\. Revisá ANTHROPIC_API_KEY\./);
     assert.equal((r.salida + r.error).includes('CLAVE-DE-PRUEBA'), false);
+  });
+});
+
+// ── S15 · D8: argumentos y configuración se repiten en una línea y nunca si parecen una clave ──────────────────────
+describe('lo que se repite de lo que escribió la persona sale en una línea y sin claves', () => {
+  const FALSA = ['sk', 'ant', 'api03', 'AbCdEfGhIjKlMnOpQrStUvWx'].join('-');
+  const OCULTO = '(valor oculto)';
+
+  test('--journey, --modelo y --entorno con algo que parece una clave: «(valor oculto)», 2 y nada creado', () => {
+    for (const [args, motivo] of [
+      [['--journey', FALSA], `--journey «${OCULTO}» no es válido: tiene que ser un id como J-01.`],
+      [['--modelo', FALSA], `--modelo «${OCULTO}» no es válido: tiene que ser el id de un modelo, sin espacios (por ejemplo claude-haiku-5-5).`],
+      [['--entorno', FALSA], `--entorno «${OCULTO}» no es válido: tiene que ser una URL http o https.`],
+      [['--max-acciones', FALSA], `--max-acciones «${OCULTO}» no es válido: tiene que ser un número entero de 1 a 100.`],
+    ]) {
+      const p = proyecto();
+      const r = correr(p, args, { ANTHROPIC_API_KEY: CLAVE });
+      assert.equal(r.codigo, 2, `${args.join(' ')}\n${r.error}`);
+      assert.ok(r.error.startsWith(motivo), `${args.join(' ')}\n${r.error}`);
+      assert.equal(r.error.includes('AbCdEf'), false, 'ni un pedazo de la clave');
+      assert.equal(r.salida, '');
+      assert.deepEqual(p.lineas(), []);
+      sinClave(r);
+    }
+  });
+
+  test('un valor con saltos de línea o de control, o muy largo, sale en una línea y recortado', () => {
+    const p = proyecto();
+    const r = correr(p, ['--journey', `J-1\nEste es un mensaje falso\u001b[31m ${'palabra '.repeat(30)}`], { ANTHROPIC_API_KEY: CLAVE });
+    assert.equal(r.codigo, 2);
+    const primera = r.error.split('\n')[0];
+    assert.match(primera, /^--journey «J-1 Este es un mensaje falso \[31m palab…» no es válido: tiene que ser un id como J-01\.$/);
+    assert.equal(r.error.includes('\u001b'), false);
+    assert.ok(primera.length < 140, `${primera.length}`);
+  });
+
+  test('un journey que no existe no repite lo escrito (ya validado por el formato) y --modelo válido sigue funcionando', () => {
+    const p = proyecto();
+    const r = correr(p, ['--journey', 'J-99'], { ANTHROPIC_API_KEY: CLAVE });
+    assert.equal(r.codigo, 2);
+    assert.equal(r.error, 'J-99: no hay un journey con ese id en cvdd/journeys.\n');
+  });
+
+  test('un modelo en cvdd.yaml que parece una clave: el lint lo rechaza sin mostrarlo (1) y no crea nada', () => {
+    const p = proyecto();
+    escribir(p.raiz, 'cvdd/cvdd.yaml', `${readFileSync(join(p.raiz, 'cvdd/cvdd.yaml'), 'utf8')}agente:\n  modelo: ${FALSA}\n`);
+    const r = correr(p, [], { ANTHROPIC_API_KEY: CLAVE });
+    assert.equal(r.codigo, 1);
+    assert.match(r.error, /agente\.modelo «\(valor oculto\)» inválido/);
+    assert.equal(r.error.includes('AbCdEf'), false);
+    sinClave(r);
+    assert.deepEqual(p.lineas(), []);
+  });
+});
+
+// ── S15 · D5: el descarte tiene un tiempo máximo y una segunda señal deja de esperarlo ─────────────────────────────
+describe('un descarte colgado no deja el proceso colgado', () => {
+  const colgado = () => {
+    const a = adaptadorEspia();
+    a.descartar = async (id) => { a.eventos.push(`descartar ${id}`); await new Promise(() => {}); };
+    return a;
+  };
+  const GUION_TERMINE = () => [{ accion: { nombre: 'termine', entrada: { motivo: 'x' } } }];
+  const hasta = async (condicion, descripcion, ms = 10_000) => {
+    const inicio = Date.now();
+    while (!condicion()) {
+      if (Date.now() - inicio > ms) throw new Error(`se esperaba: ${descripcion}`);
+      await new Promise((ok) => setTimeout(ok, 10));
+    }
+  };
+
+  test('pasado el tiempo de CVDD_CREAR_MAX_S deja de esperar, dice cuál espacio quedó, pide revisarlo a mano y sale con 1', async () => {
+    const p = proyecto();
+    const a = colgado();
+    const { r, salida, errores } = salidas();
+    const inicio = Date.now();
+    const codigo = await principal(['--entorno', 'http://127.0.0.1:9', p.raiz], {
+      env: { ...entornoEnProceso(p), CVDD_CREAR_MAX_S: '0.2' }, proceso: new EventEmitter(), salida, errores,
+      proveedores: { anthropic: () => crearProveedorGuion(GUION_TERMINE()) }, esperaVeredictoMs: 0, cargar: async () => a, lanzarNavegador: navegadorFalso().lanzar,
+    });
+    assert.equal(codigo, 1, r.error);
+    assert.ok(Date.now() - inicio < 8000, 'no se quedó esperando');
+    assert.deepEqual(a.eventos, ['crear J-01', 'descartar t1']);
+    assert.match(r.error, /El descarte del espacio de prueba t1 no respondió en 0\.2 s: puede haber quedado sin descartar\. Revisalo y borralo a mano en el entorno de pruebas\./);
+    assert.equal(salidaForzada(), true, 'sale sin esperar a lo que quedó colgado');
+  });
+
+  test('con el descarte colgado, la primera señal avisa y espera; la segunda deja de esperar con el aviso del espacio', async () => {
+    const p = proyecto();
+    const a = colgado();
+    const proceso = new EventEmitter();
+    const { r, salida, errores } = salidas();
+    let termino = false;
+    const corrida = principal(['--entorno', 'http://127.0.0.1:9', p.raiz], {
+      env: entornoEnProceso(p), proceso, salida, errores,
+      proveedores: { anthropic: () => crearProveedorGuion(GUION_TERMINE()) }, esperaVeredictoMs: 0, cargar: async () => a, lanzarNavegador: navegadorFalso().lanzar,
+    }).finally(() => { termino = true; });
+    await hasta(() => a.eventos.includes('descartar t1'), 'el descarte en curso');
+    proceso.emit('SIGINT');
+    await new Promise((ok) => setTimeout(ok, 150));
+    assert.equal(termino, false, 'una sola señal no corta el descarte');
+    assert.match(r.error, /Ya se está descartando el espacio de prueba: esperá a que termine/);
+    proceso.emit('SIGINT');
+    const codigo = await corrida;
+    assert.equal(codigo, 1, r.error);
+    assert.match(r.error, /Se dejó de esperar \(SIGINT\): el descarte del espacio de prueba t1 no terminó y no se pudo confirmar: puede haber quedado sin descartar\. Revisalo y borralo a mano en el entorno de pruebas\./);
+    assert.equal(salidaForzada(), true);
+    for (const sg of ['SIGINT', 'SIGTERM', 'SIGHUP']) assert.equal(proceso.listenerCount(sg), 0);
+  });
+
+  test('una señal durante el recorrido y otra durante el descarte colgado: la segunda deja de esperar', async () => {
+    const p = proyecto();
+    const a = colgado();
+    const proceso = new EventEmitter();
+    const { r, salida, errores } = salidas();
+    const bloqueado = crearProveedorGuion([({ signal }) => new Promise((_ok, no) => signal.addEventListener('abort', () => no(Object.assign(new Error('abortado'), { name: 'AbortError' }))))]);
+    const corrida = principal(['--entorno', 'http://127.0.0.1:9', p.raiz], {
+      env: entornoEnProceso(p), proceso, salida, errores, proveedores: { anthropic: () => bloqueado }, esperaVeredictoMs: 0, cargar: async () => a, lanzarNavegador: navegadorFalso().lanzar,
+    });
+    await hasta(() => bloqueado.peticiones.length === 1, 'el agente en marcha');
+    proceso.emit('SIGTERM');
+    await hasta(() => a.eventos.includes('descartar t1'), 'el descarte en curso');
+    proceso.emit('SIGHUP');
+    const codigo = await corrida;
+    assert.equal(codigo, 1, r.error);
+    assert.match(r.error, /Se dejó de esperar \(SIGHUP\): el descarte del espacio de prueba t1 no terminó/);
+    assert.match(r.error, /a mano en el entorno de pruebas/);
+  });
+
+  test('un descarte que sí termina no se toca: sin aviso de abandono y con la misma salida de siempre', async () => {
+    const p = proyecto();
+    const a = adaptadorEspia();
+    const { r, salida, errores } = salidas();
+    const codigo = await principal(['--entorno', 'http://127.0.0.1:9', p.raiz], {
+      env: entornoEnProceso(p), proceso: new EventEmitter(), salida, errores,
+      proveedores: { anthropic: () => crearProveedorGuion(GUION_TERMINE()) }, esperaVeredictoMs: 0, cargar: async () => a, lanzarNavegador: navegadorFalso().lanzar,
+    });
+    assert.equal(codigo, 1);
+    assert.equal(/a mano|Se dejó de esperar|no respondió/.test(r.error), false, r.error);
+    assert.equal(salidaForzada(), false);
+  });
+});
+
+// ── S15 · D6: un uso que no sirve cuenta como el tope ───────────────────────────────────────────────────────────
+describe('un uso de tokens que no sirve cuenta como el tope (falla cerrado en costo)', () => {
+  for (const [nombre, uso] of [
+    ['negativo', { entrada: -100000, salida: 10 }],
+    ['con texto', { entrada: '100', salida: 10 }],
+    ['infinito', { entrada: Infinity, salida: 0 }],
+    ['marcado inválido por el proveedor', { entrada: 0, salida: 0, invalido: true }],
+  ]) {
+    test(`uso ${nombre}: el tope se da por gastado, no vuelve a llamar al modelo y el informe lo dice`, async () => {
+      const r = await correrConGuion(Array.from({ length: 5 }, () => ({ ...rechazada(), uso })), ['--max-tokens', '5000']);
+      assert.equal(r.codigo, 1);
+      assert.equal(r.proveedor.peticiones.length, 1, 'ni una llamada más');
+      assert.match(r.salida, /Cómo terminó: se llegó al tope de tokens \(5\.000\)\./);
+      assert.match(r.salida, /5\.000 tokens/);
+      assert.match(r.salida, /El proveedor informó un uso de tokens que CVDD no puede usar: se contó como el tope de tokens \(5\.000\)\./);
+      assert.deepEqual(r.adaptador.eventos, ['crear J-01', 'descartar t1']);
+    });
+  }
+
+  test('con --json el informe lo marca en uso.invalido', async () => {
+    const r = await correrConGuion([{ ...rechazada(), uso: { entrada: -1, salida: 1 } }], ['--max-tokens', '2000', '--json']);
+    const inf = JSON.parse(r.salida).informes[0];
+    assert.equal(inf.uso.invalido, true);
+    assert.equal(inf.uso.total, 2000);
+    assert.equal(inf.termino, 'sin_tokens');
+  });
+
+  test('un uso bueno no cambia nada: sin línea de aviso y sin el campo invalido', async () => {
+    const r = await correrConGuion([{ accion: { nombre: 'me_rindo', entrada: { motivo: 'x' } } }], ['--json']);
+    assert.equal('invalido' in JSON.parse(r.salida).informes[0].uso, false);
+    const t = await correrConGuion([{ accion: { nombre: 'me_rindo', entrada: { motivo: 'x' } } }]);
+    assert.equal(t.salida.includes('no puede usar'), false);
   });
 });

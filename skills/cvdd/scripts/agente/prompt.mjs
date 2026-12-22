@@ -37,8 +37,34 @@ export function reducirVista(texto, { max = MAX_VISTA } = {}) {
   return `${limpio.slice(0, corte > 0 ? corte : max).trimEnd()}\n${MARCA_RECORTE}`;
 }
 
-// El contenido de la página no puede cerrar la zona que lo encierra.
-const neutralizar = (vista) => vista.replace(/<(\/?)pantalla/gi, '‹$1pantalla');
+// El contenido de la página no puede cerrar (ni abrir) la zona que lo encierra, ni escrito de otra manera: lo que un modelo lee como `</pantalla>`
+// tras pasar a NFKC (`＜/ｐａｎｔａｌｌａ＞`) y sacar espacios y caracteres invisibles (`</ pan​talla>`). Se busca en el texto así normalizado y el `<` que
+// abre la etiqueta se cambia por «‹» en el texto original, que de lo demás queda tal cual (los nombres de los elementos tienen que seguir siendo
+// exactos para poder nombrarlos).
+const IGNORABLE = /[\s\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+function neutralizar(vista) {
+  let normal = '';
+  const origen = []; // por cada unidad de `normal`, dónde empieza su carácter en `vista`
+  let i = 0;
+  for (const c of vista) {
+    for (const n of c.normalize('NFKC')) {
+      if (IGNORABLE.test(n)) continue;
+      for (let k = 0; k < n.length; k++) origen.push(i);
+      normal += n;
+    }
+    i += c.length;
+  }
+  const cambiar = new Set();
+  for (const m of normal.matchAll(/<\/?pantalla/gi)) cambiar.add(origen[m.index]);
+  if (!cambiar.size) return vista;
+  let salida = '';
+  i = 0;
+  for (const c of vista) {
+    salida += cambiar.has(i) ? '‹' : c;
+    i += c.length;
+  }
+  return salida;
+}
 
 export const SISTEMA = `Sos una persona que usa un sistema por primera vez. No conocés nada de él: solo tenés la tarea que te piden y lo que se ve en la pantalla.
 

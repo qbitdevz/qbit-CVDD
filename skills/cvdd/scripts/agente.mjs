@@ -22,8 +22,8 @@ import { armarInforme, formatearInformes } from './agente/informe.mjs';
 import { construirPrompt, HERRAMIENTAS, textosParaElAgente } from './agente/prompt.mjs';
 import { ClaveFaltante, ErrorProveedor, PROVEEDORES } from './agente/proveedores.mjs';
 import { crearSeguimiento } from './agente/seguimiento.mjs';
-import { unaLinea, miles } from './agente/texto.mjs';
-import { cargarConfig, cargarJourneys, MENSAJE_ID_MODELO, RE_ID_JOURNEY, RE_ID_MODELO } from './lib/journey.mjs';
+import { miles, unaLinea, valorSeguro } from './agente/texto.mjs';
+import { cargarConfig, cargarJourneys, esIdModelo, MENSAJE_ID_MODELO, RE_ID_JOURNEY } from './lib/journey.mjs';
 import { lintProyecto } from './lib/lint.mjs';
 import { maxSegundosCrear } from './mision.mjs';
 import { urlDeNavegacion } from './playwright/ejecutar.mjs';
@@ -65,9 +65,11 @@ export const salidaForzada = () => forzarSalida;
 
 // ── Argumentos ───────────────────────────────────────────────────────────────────────────────────────────
 // → { opciones: { ids, modelo, maxAcciones, maxTokens, entorno, json, ayuda }, carpeta } o { error } (uso incorrecto).
-export function leerArgumentos(args) {
+// `clave`: la de la API (solo para no repetirla en un mensaje si alguien la escribió donde no iba).
+export function leerArgumentos(args, { clave } = {}) {
   const o = { ids: [], modelo: undefined, maxAcciones: MAX_ACCIONES_PREDETERMINADO, maxTokens: MAX_TOKENS_PREDETERMINADO, entorno: undefined, json: false, ayuda: false };
   const posicionales = [];
+  const eco = (valor, max) => valorSeguro(valor, max, { secreto: clave });
   const entero = (valor, min, max) => (/^\d{1,9}$/.test(valor) && Number(valor) >= min && Number(valor) <= max ? Number(valor) : null);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -78,18 +80,18 @@ export function leerArgumentos(args) {
       const valor = args[++i];
       if (valor === undefined || valor.startsWith('--')) return { error: '' };
       if (a === '--journey') {
-        if (!RE_ID_JOURNEY.test(valor)) return { error: `--journey «${unaLinea(valor, 40)}» no es válido: tiene que ser un id como J-01.` };
+        if (!RE_ID_JOURNEY.test(valor)) return { error: `--journey «${eco(valor, 40)}» no es válido: tiene que ser un id como J-01.` };
         if (!o.ids.includes(valor)) o.ids.push(valor);
       } else if (a === '--modelo') {
-        if (!RE_ID_MODELO.test(valor)) return { error: `--modelo «${unaLinea(valor, 60)}» no es válido: ${MENSAJE_ID_MODELO}.` };
+        if (!esIdModelo(valor) || eco(valor, 60) !== unaLinea(valor, 60)) return { error: `--modelo «${eco(valor, 60)}» no es válido: ${MENSAJE_ID_MODELO}.` };
         o.modelo = valor;
       } else if (a === '--max-acciones') {
         const n = entero(valor, 1, MAX_ACCIONES_TOPE);
-        if (n === null) return { error: `--max-acciones «${unaLinea(valor, 40)}» no es válido: tiene que ser un número entero de 1 a ${MAX_ACCIONES_TOPE}.` };
+        if (n === null) return { error: `--max-acciones «${eco(valor, 40)}» no es válido: tiene que ser un número entero de 1 a ${MAX_ACCIONES_TOPE}.` };
         o.maxAcciones = n;
       } else if (a === '--max-tokens') {
         const n = entero(valor, MAX_TOKENS_MINIMO, MAX_TOKENS_TOPE);
-        if (n === null) return { error: `--max-tokens «${unaLinea(valor, 40)}» no es válido: tiene que ser un número entero de ${MAX_TOKENS_MINIMO} a ${MAX_TOKENS_TOPE}.` };
+        if (n === null) return { error: `--max-tokens «${eco(valor, 40)}» no es válido: tiene que ser un número entero de ${MAX_TOKENS_MINIMO} a ${MAX_TOKENS_TOPE}.` };
         o.maxTokens = n;
       } else {
         let u = null;
@@ -98,7 +100,7 @@ export function leerArgumentos(args) {
         } catch {
           u = null;
         }
-        if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return { error: `--entorno «${unaLinea(valor, 80)}» no es válido: tiene que ser una URL http o https.` };
+        if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return { error: `--entorno «${eco(valor, 80)}» no es válido: tiene que ser una URL http o https.` };
         o.entorno = valor;
       }
     } else if (a.startsWith('-')) return { error: '' };
@@ -133,14 +135,19 @@ function guardiaDePagina(origen) {
   }, true);
 }
 
-// `abrir(url)` → { page, bloqueadas, cerrar }: una página nueva y aislada que no sale del origen de `url` (una navegación a otro sitio se aborta y
-// queda en `bloqueadas`); las ventanas nuevas se cierran. `cerrar()` cierra el navegador.
-export async function lanzarChromium() {
-  let pw;
-  try {
-    pw = await import('@playwright/test');
-  } catch {
-    throw new Error('hace falta @playwright/test (npm i -D @playwright/test && npx playwright install chromium): el agente maneja un navegador.');
+// `abrir(url)` → { page, bloqueadas, ventanas, cerrar }: una página nueva y aislada que no sale del origen de `url` (una navegación a otro sitio se aborta y
+// queda en `bloqueadas`). Las ventanas nuevas (`window.open`, `target=_blank`) se cierran y quedan en `ventanas`: la primera navegación de una ventana
+// nueva ni siquiera tiene un frame todavía, así que se aborta sin más. Lo que pase en la red nunca rompe el proceso: el manejador de la ruta atiende
+// sus propios errores (la página o la ventana pudo cerrarse en el medio). `cerrar()` cierra el contexto; el navegador, el `cerrar()` de quien lo lanzó.
+// `playwright` es para las pruebas: el módulo de Playwright que se usa en vez del del proyecto.
+export async function lanzarChromium({ playwright } = {}) {
+  let pw = playwright;
+  if (!pw) {
+    try {
+      pw = await import('@playwright/test');
+    } catch {
+      throw new Error('hace falta @playwright/test (npm i -D @playwright/test && npx playwright install chromium): el agente maneja un navegador.');
+    }
   }
   // Las señales las atiende `principal` (descarta el espacio de prueba antes de salir): Playwright no puede salir por su cuenta.
   const navegador = await (pw.chromium ?? pw.default?.chromium).launch({ headless: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
@@ -148,29 +155,54 @@ export async function lanzarChromium() {
     async abrir(url) {
       const origen = new URL(url).origin;
       const contexto = await navegador.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', acceptDownloads: false });
-      const bloqueadas = [];
-      await contexto.route('**/*', (route) => {
-        const pedido = route.request();
-        if (pedido.isNavigationRequest() && pedido.frame().parentFrame() === null) {
-          let mismo = false;
+      try {
+        const bloqueadas = [];
+        const ventanas = [];
+        await contexto.route('**/*', async (route) => {
           try {
-            mismo = new URL(pedido.url()).origin === origen;
+            const pedido = route.request();
+            if (pedido.isNavigationRequest()) {
+              let principal = false;
+              try {
+                principal = pedido.frame().parentFrame() === null;
+              } catch {
+                // La primera navegación de una ventana nueva: todavía no hay frame. La ventana se cierra, no hace falta que cargue nada.
+                await route.abort('blockedbyclient');
+                return;
+              }
+              if (principal) {
+                let mismo = false;
+                try {
+                  mismo = new URL(pedido.url()).origin === origen;
+                } catch {
+                  mismo = false;
+                }
+                if (!mismo) {
+                  bloqueadas.push(pedido.url());
+                  await route.abort('blockedbyclient');
+                  return;
+                }
+              }
+            }
+            await route.continue();
           } catch {
-            mismo = false;
+            // La página se cerró mientras se decidía qué hacer con el pedido: no hay nada más que hacer.
           }
-          if (!mismo) {
-            bloqueadas.push(pedido.url());
-            return route.abort('blockedbyclient');
-          }
-        }
-        return route.continue();
-      });
-      await contexto.exposeFunction('__cvddBloqueo', (destino) => { bloqueadas.push(String(destino)); });
-      await contexto.addInitScript(guardiaDePagina, origen);
-      const page = await contexto.newPage();
-      contexto.on('page', (otra) => { if (otra !== page) otra.close().catch(() => {}); });
-      await page.goto(url, { waitUntil: 'load', timeout: 20_000 });
-      return { page, bloqueadas, cerrar: () => contexto.close().catch(() => {}) };
+        });
+        await contexto.exposeFunction('__cvddBloqueo', (destino) => { bloqueadas.push(String(destino)); });
+        await contexto.addInitScript(guardiaDePagina, origen);
+        const page = await contexto.newPage();
+        contexto.on('page', (otra) => {
+          if (otra === page) return;
+          ventanas.push(otra);
+          Promise.resolve().then(() => otra.close()).catch(() => {});
+        });
+        await page.goto(url, { waitUntil: 'load', timeout: 20_000 });
+        return { page, bloqueadas, ventanas, cerrar: () => contexto.close().catch(() => {}) };
+      } catch (e) {
+        await Promise.resolve(contexto.close()).catch(() => {});
+        throw e;
+      }
     },
     cerrar: () => navegador.close().catch(() => {}),
   };
@@ -188,7 +220,8 @@ function hastaAbandono(promesa, abandonar, maxMs) {
   p.catch(() => {});
   if (abandonar?.aborted) return Promise.resolve(ABANDONADA);
   return new Promise((ok, no) => {
-    const abandono = () => ok(ABANDONADA);
+    // Al abandonar o agotarse se apaga el reloj: lo que se dejó colgado no tiene por qué mantener vivo al proceso.
+    const abandono = () => { clearTimeout(reloj); ok(ABANDONADA); };
     abandonar?.addEventListener('abort', abandono, { once: true });
     const reloj = setTimeout(() => ok(AGOTADA), maxMs);
     p.then(ok, no).finally(() => {
@@ -198,13 +231,24 @@ function hastaAbandono(promesa, abandonar, maxMs) {
   });
 }
 
+// Los tokens que dice haber gastado una respuesta: números finitos y no negativos (lo que falta cuenta 0). Cualquier otra cosa: `invalido`.
+function usoDeLaRespuesta(uso) {
+  if (uso === undefined || uso === null) return { entrada: 0, salida: 0, invalido: false };
+  if (typeof uso !== 'object' || uso.invalido === true) return { entrada: 0, salida: 0, invalido: true };
+  const numero = (v) => (v === undefined || v === null ? 0 : typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : NaN);
+  const entrada = numero(uso.entrada);
+  const salida = numero(uso.salida);
+  if (!Number.isFinite(entrada + salida)) return { entrada: 0, salida: 0, invalido: true };
+  return { entrada, salida, invalido: false };
+}
+
 // El recorrido del agente sobre una página ya abierta. → { informe }. Lanza Interrumpido si se abortó (sin veredicto).
-async function recorrer({ page, bloqueadas, journey, proveedor, limites, signal, tiempoAccionMs, esperaVeredictoMs, entorno }) {
+async function recorrer({ page, bloqueadas, ventanas, journey, proveedor, limites, signal, tiempoAccionMs, esperaVeredictoMs, entorno }) {
   const textos = textosParaElAgente(journey);
   const anclas = journey.pasos.map((p) => p.ancla);
   const seguimiento = crearSeguimiento(journey.pasos);
   const historial = [];
-  const uso = { entrada: 0, salida: 0, llamadas: 0 };
+  const uso = { entrada: 0, salida: 0, llamadas: 0, invalido: false };
   let hechas = 0;
   let rechazadas = 0;
   let sinHerramienta = 0;
@@ -222,8 +266,15 @@ async function recorrer({ page, bloqueadas, journey, proveedor, limites, signal,
     const { sistema, mensaje } = construirPrompt({ journey, vista, historial, restantes: limites.maxAcciones - hechas });
     const r = await proveedor.decidir({ sistema, mensaje, herramientas: HERRAMIENTAS, maxTokensSalida: Math.min(MAX_TOKENS_SALIDA, limites.maxTokens - gastados), signal });
     if (signal.aborted) throw new Interrumpido();
-    uso.entrada += r.uso?.entrada ?? 0;
-    uso.salida += r.uso?.salida ?? 0;
+    // Un uso que no sirve (negativo, texto, infinito) se cuenta como el tope: ninguna respuesta puede devolver tokens ni dejar de gastarlos.
+    const gasto = usoDeLaRespuesta(r.uso);
+    if (gasto.invalido) {
+      uso.invalido = true;
+      uso.entrada += limites.maxTokens;
+    } else {
+      uso.entrada += gasto.entrada;
+      uso.salida += gasto.salida;
+    }
     uso.llamadas++;
     if (r.rechazo) { termino = 'rechazo'; razon = r.texto; break; }
     if (!r.accion) {
@@ -246,7 +297,7 @@ async function recorrer({ page, bloqueadas, journey, proveedor, limites, signal,
       historial.push({ descripcion: v.descripcion, resultado: v.resultado });
       continue;
     }
-    const res = await ejecutarAccion(page, v, { anclas, bloqueadas, tiempoMs: tiempoAccionMs, asentar });
+    const res = await ejecutarAccion(page, v, { anclas, bloqueadas, ventanas, tiempoMs: tiempoAccionMs, asentar });
     if (!res.ok) rechazadas++;
     seguimiento.registrar({ tipo: v.tipo, ancla: res.ancla, valor: res.valor, rechazada: res.ok ? null : res.resultado, motivoModelo: v.motivoModelo });
     historial.push({ descripcion: v.descripcion, resultado: res.resultado });
@@ -265,9 +316,10 @@ async function recorrer({ page, bloqueadas, journey, proveedor, limites, signal,
 
 // Un espacio de prueba, el recorrido y el descarte. Nunca lanza por lo que pasó en el recorrido:
 //   → { informe } | { interrumpido: true, creado } | { error: mensaje } | { abandonado: { journey, agotado } },
-//   más `descarte: { n, error }` (cuántos espacios se descartaron y por qué no se pudo, si no se pudo).
-// `alCrearse` y `alDescartar` avisan en qué fase está (para las señales).
-export async function correrJourney({ journey, adaptador, navegador, proveedor, destino, produccion, env, limites, signal, abandonar, maxCrearS, tiempoAccionMs, esperaVeredictoMs, alCrearse, alDescartar }) {
+//   más `descarte: { n, error, abandonado? }` (cuántos espacios se descartaron y por qué no se pudo, si no se pudo; `abandonado: { id, agotado }` si se dejó
+//   de esperar a un descarte que no volvía: `agotado` son los segundos del tiempo máximo si se acabó, o null si lo abandonó `abandonarDescarte`).
+// `alCrearse` y `alDescartar` avisan en qué fase está (para las señales). El descarte tiene el mismo tiempo máximo que la creación (`maxCrearS`).
+export async function correrJourney({ journey, adaptador, navegador, proveedor, destino, produccion, env, limites, signal, abandonar, abandonarDescarte, maxCrearS, tiempoAccionMs, esperaVeredictoMs, alCrearse, alDescartar }) {
   const pendiente = Promise.resolve().then(() => adaptador.crear(journey));
   const espacio = await hastaAbandono(pendiente, abandonar, Math.round(maxCrearS * 1000)).catch((e) => ({ falloCrear: e }));
   if (espacio === ABANDONADA || espacio === AGOTADA) {
@@ -291,7 +343,7 @@ export async function correrJourney({ journey, adaptador, navegador, proveedor, 
     sesion = await navegador.abrir(url);
     if (signal.aborted) throw new Interrumpido();
     corrio = true;
-    const informe = await recorrer({ page: sesion.page, bloqueadas: sesion.bloqueadas ?? [], journey, proveedor, limites, signal, tiempoAccionMs, esperaVeredictoMs, entorno: new URL(destino).origin });
+    const informe = await recorrer({ page: sesion.page, bloqueadas: sesion.bloqueadas ?? [], ventanas: sesion.ventanas ?? [], journey, proveedor, limites, signal, tiempoAccionMs, esperaVeredictoMs, entorno: new URL(destino).origin });
     resultado = { informe };
   } catch (e) {
     if (signal.aborted) resultado = { interrumpido: true, antesDeCorrer: !corrio };
@@ -302,11 +354,15 @@ export async function correrJourney({ journey, adaptador, navegador, proveedor, 
   }
   alDescartar?.();
   let descarte = { n: 0, error: null };
-  try {
-    await adaptador.descartar(espacio.id);
+  const descartando = Promise.resolve().then(() => adaptador.descartar(espacio.id));
+  const fin = await hastaAbandono(descartando, abandonarDescarte, Math.round(maxCrearS * 1000)).catch((e) => ({ falloDescartar: e }));
+  if (fin === ABANDONADA || fin === AGOTADA) {
+    // Un descarte colgado no se puede cancelar: se deja de esperar y queda dicho cuál espacio puede haber quedado.
+    descarte = { n: 0, error: null, abandonado: { id: espacio.id, agotado: fin === AGOTADA ? maxCrearS : null } };
+  } else if (fin?.falloDescartar) {
+    descarte = { n: 0, error: `no se pudo descartar el espacio ${espacio.id}: ${textoDeError(fin.falloDescartar, 200)}` };
+  } else {
     descarte = { n: 1, error: null };
-  } catch (e) {
-    descarte = { n: 0, error: `no se pudo descartar el espacio ${espacio.id}: ${textoDeError(e, 200)}` };
   }
   return { ...resultado, descarte };
 }
@@ -328,7 +384,7 @@ export async function principal(argv, deps = {}) {
   };
   forzarSalida = false;
 
-  const leidos = leerArgumentos(argv);
+  const leidos = leerArgumentos(argv, { clave: typeof env?.ANTHROPIC_API_KEY === 'string' ? env.ANTHROPIC_API_KEY.trim() : '' });
   if (leidos.opciones?.ayuda) {
     salida.write(USO);
     return 0;
@@ -413,18 +469,21 @@ export async function principal(argv, deps = {}) {
   //   sembrando   · SIGTERM y SIGHUP abandonan al instante la creación en curso (puede estar colgada); SIGINT la espera una vez y una
   //                 segunda señal, la que sea, abandona.
   //   corriendo   · la señal corta el recorrido (sin veredicto), cierra el navegador y descarta el espacio.
-  //   descartando · una señal más no corta el descarte.
+  //   descartando · la primera señal avisa y espera (el descarte no se corta); una segunda, la que sea, deja de esperarlo (puede estar colgado, y tiene
+  //                 el mismo tiempo máximo que la creación) y avisa qué espacio puede haber quedado.
   let fase = 'preparando';
   const control = new AbortController();
   const abandono = new AbortController();
+  const abandonoDescarte = new AbortController();
   let recibida = null;
   let abandonoPor = null;
+  let descartePor = null;
   const alSenal = (senal) => {
     if (!recibida) {
       recibida = senal;
       control.abort();
       if (fase === 'descartando') {
-        errores.write('Ya se está descartando el espacio de prueba: esperá a que termine.\n');
+        errores.write('Ya se está descartando el espacio de prueba: esperá a que termine. Si no termina, mandá otra señal (Ctrl+C) para dejar de esperar.\n');
       } else if (fase === 'sembrando' && senal !== 'SIGINT') {
         abandonoPor = senal;
         abandono.abort();
@@ -434,6 +493,9 @@ export async function principal(argv, deps = {}) {
     } else if (fase === 'sembrando' && !abandonoPor) {
       abandonoPor = senal;
       abandono.abort();
+    } else if (fase === 'descartando' && !descartePor) {
+      descartePor = senal;
+      abandonoDescarte.abort();
     } else {
       errores.write('Ya se está descartando el espacio de prueba: esperá a que termine.\n');
     }
@@ -470,12 +532,22 @@ export async function principal(argv, deps = {}) {
       if (elegidos.length > 1) decir(`Probando ${journey.id} (${i + 1} de ${elegidos.length})…`);
       fase = 'sembrando';
       const r = await correrJourney({
-        journey, adaptador, navegador, proveedor, destino, produccion: config.produccion, env, limites, signal: control.signal, abandonar: abandono.signal,
+        journey, adaptador, navegador, proveedor, destino, produccion: config.produccion, env, limites, signal: control.signal, abandonar: abandono.signal, abandonarDescarte: abandonoDescarte.signal,
         maxCrearS, tiempoAccionMs, esperaVeredictoMs, alCrearse: () => { fase = 'corriendo'; }, alDescartar: () => { fase = 'descartando'; },
       });
       fase = 'descartando';
       if (r.descarte?.error) {
         decir(`CVDD: ${r.descarte.error}`);
+        codigo = 1;
+      }
+      let colgado = false;
+      if (r.descarte?.abandonado) {
+        // Un descarte que no vuelve deja el proceso sin poder esperar más: se dice cuál espacio quedó y se sale con 1 sin probar los que faltan.
+        forzarSalida = true;
+        colgado = true;
+        const { id, agotado } = r.descarte.abandonado;
+        if (agotado !== null) decir(`El descarte del espacio de prueba ${id} no respondió en ${agotado} s: puede haber quedado sin descartar. Revisalo y borralo a mano en el entorno de pruebas.`);
+        else decir(`Se dejó de esperar (${descartePor ?? recibida}): el descarte del espacio de prueba ${id} no terminó y no se pudo confirmar: puede haber quedado sin descartar. Revisalo y borralo a mano en el entorno de pruebas.`);
         codigo = 1;
       }
       if (r.abandonado) {
@@ -488,7 +560,7 @@ export async function principal(argv, deps = {}) {
         break;
       }
       if (r.interrumpido) {
-        const dicho = r.descarte.error ? 'el espacio de prueba no se pudo descartar' : descartaron(r.descarte.n);
+        const dicho = r.descarte.error || r.descarte.abandonado ? 'el espacio de prueba no se pudo descartar' : descartaron(r.descarte.n);
         decir(r.antesDeCorrer ? `Interrumpido (${recibida}) antes de correr el agente: ${dicho}.` : `Interrumpido (${recibida}): no hay veredicto; ${dicho}.`);
         avisado = true;
         codigo = 1;
@@ -497,10 +569,14 @@ export async function principal(argv, deps = {}) {
       if (r.error) {
         decir(`✖ ${r.error}`);
         codigo = 1;
-        continue;
+      } else {
+        informes.push(r.informe);
+        if (!r.informe.alcanzado) codigo = 1;
       }
-      informes.push(r.informe);
-      if (!r.informe.alcanzado) codigo = 1;
+      if (colgado) {
+        if (i < elegidos.length - 1) decir('No se probaron los journeys que faltaban.');
+        break;
+      }
     }
     if (recibida && !avisado) {
       decir(`Interrumpido (${recibida}): no se probaron los journeys que faltaban.`);

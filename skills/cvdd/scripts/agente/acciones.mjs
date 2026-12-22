@@ -72,13 +72,16 @@ export function validarAccion(accion, { textos }) {
   return { ok: true, tipo, rol, nombre, texto: escrito, motivoModelo, descripcion };
 }
 
-// Se evalúa en la página sobre el elemento elegido: la ancla de CVDD que le corresponde (la suya, la de un ancestro o la de un
-// descendiente) entre las de los pasos del journey, o null. El modelo nunca la ve: es CVDD quien sabe qué paso era.
-function anclaDe(el, anclas) {
+// Se evalúa en la página sobre el elemento elegido: la ancla de CVDD que le corresponde (la suya, la de CUALQUIER ancestro —el más cercano que sea
+// de un paso— o la de un descendiente) entre las de los pasos del journey, o null. El modelo nunca la ve: es CVDD quien sabe qué paso era.
+// Tiene que bastarse sola: Playwright la manda a la página como texto.
+export function anclaDe(el, anclas) {
   const atributo = 'data-cvdd-id';
   const de = (n) => (n && anclas.includes(n.getAttribute(atributo)) ? n.getAttribute(atributo) : null);
-  const propia = de(el) ?? de(el.closest(`[${atributo}]`));
-  if (propia) return propia;
+  for (let n = el; n; n = n.parentElement) {
+    const d = de(n);
+    if (d) return d;
+  }
   for (const n of el.querySelectorAll(`[${atributo}]`)) {
     const d = de(n);
     if (d) return d;
@@ -86,15 +89,20 @@ function anclaDe(el, anclas) {
   return null;
 }
 // Lo que quedó en el elemento después de la acción: el valor y, en una lista, el texto de la opción elegida.
-function valorDe(el) {
+export function valorDe(el) {
   if (el.tagName === 'SELECT') return { valor: el.value, etiqueta: (el.selectedOptions[0]?.textContent ?? '').trim() };
   return { valor: 'value' in el ? String(el.value) : String(el.textContent ?? '').trim(), etiqueta: '' };
 }
 
+const pausa = (ms) => new Promise((ok) => setTimeout(ok, ms));
+// Cuánto se espera, después de una acción, a que llegue la ventana nueva que pudo abrir (el navegador avisa un momento después del clic).
+const ESPERA_VENTANA_MS = 150;
+
 // Ejecuta una acción ya validada sobre la página. → { ok, resultado, ancla, valor }.
 // `anclas`: las de los pasos del journey (para saber qué paso era); `bloqueadas`: las navegaciones fuera del sitio que el navegador
-// frenó (se mira si creció durante la acción); `tiempoMs`: cuánto espera cada acción a que el elemento se pueda usar.
-export async function ejecutarAccion(page, v, { anclas = [], bloqueadas = [], tiempoMs = 3000, asentar = async () => {} } = {}) {
+// frenó y `ventanas`: las ventanas nuevas que se cerraron (se mira si crecieron durante la acción, haya salido bien o mal);
+// `tiempoMs`: cuánto espera cada acción a que el elemento se pueda usar.
+export async function ejecutarAccion(page, v, { anclas = [], bloqueadas = [], ventanas = [], tiempoMs = 3000, asentar = async () => {} } = {}) {
   const no = (porque) => ({ ok: false, resultado: `no se pudo (${porque})`, ancla: null, valor: null });
   const [articulo, rolNombre] = rolEs(v.rol).split(/ (.+)/);
   const loc = page.getByRole(v.rol, { name: v.nombre, exact: true });
@@ -106,25 +114,32 @@ export async function ejecutarAccion(page, v, { anclas = [], bloqueadas = [], ti
   }
   if (cuantos === 0) return no(`no hay en la pantalla ${articulo} ${rolNombre} llamado «${unaLinea(v.nombre, 80)}»`);
   if (cuantos > 1) return no(`hay ${cuantos} elementos así: no se sabe cuál`);
-  const antes = bloqueadas.length;
+  const navegacionesAntes = bloqueadas.length;
+  const ventanasAntes = ventanas.length;
   let ancla = null;
+  let fallo = null; // { mensaje } si la acción lanzó algo (aunque sea `undefined`)
   try {
     ancla = await loc.evaluate(anclaDe, anclas);
     if (v.tipo === 'clic') await loc.click({ timeout: tiempoMs });
     else if (v.tipo === 'elegir_opcion') await loc.selectOption({ label: v.opcion }, { timeout: tiempoMs });
     else await loc.fill(v.texto, { timeout: tiempoMs });
   } catch (e) {
-    const m = String(e?.message ?? '');
+    fallo = { mensaje: String(e?.message ?? '') };
+  }
+  await asentar();
+  if (ventanas.length === ventanasAntes) await pausa(ESPERA_VENTANA_MS);
+  if (bloqueadas.length > navegacionesAntes) {
+    // Un enlace no navega (guardia de la página); si fue otra cosa (un script) y el navegador quedó en su página de error, se vuelve atrás.
+    if (String(page.url?.() ?? '').startsWith('chrome-error:')) await Promise.resolve(page.goBack?.({ timeout: tiempoMs })).catch(() => {});
+    return no('esa acción llevaba fuera del sitio y CVDD no la dejó pasar');
+  }
+  if (ventanas.length > ventanasAntes) return no('esa acción abría una ventana nueva y CVDD no la dejó abrir');
+  if (fallo) {
+    const m = fallo.mensaje;
     if (/did not find some options/i.test(m)) return no('no hay esa opción en la lista');
     if (/not an <input>|not editable|cannot be filled|not fillable/i.test(m)) return no('ahí no se puede escribir');
     if (/select element|<select>/i.test(m)) return no('ese elemento no es una lista');
     return no('no se ve o no está habilitado');
-  }
-  await asentar();
-  if (bloqueadas.length > antes) {
-    // Un enlace no navega (guardia de la página); si fue otra cosa (un script) y el navegador quedó en su página de error, se vuelve atrás.
-    if (String(page.url?.() ?? '').startsWith('chrome-error:')) await page.goBack({ timeout: tiempoMs }).catch(() => {});
-    return no('esa acción llevaba fuera del sitio y CVDD no la dejó pasar');
   }
   let valor = null;
   if (v.tipo !== 'clic') {

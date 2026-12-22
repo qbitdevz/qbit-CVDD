@@ -208,3 +208,36 @@ test('una navegación que no es un enlace (un script) también se aborta en la r
   expect(r.proveedor.peticiones[1].mensaje).toContain('- button "Nuevo pedido"');
   expect(r.proveedor.peticiones[1].mensaje).not.toContain('example.invalid');
 });
+
+test('una ventana nueva (window.open o target=_blank) no rompe el proceso: se cierra, el agente sigue y el espacio se descarta', async () => {
+  for (const [html, accion] of [
+    ['<button type="button" onclick="window.open(\'/\')">Ver ayuda</button>', paso('clic', { rol: 'button', nombre: 'Ver ayuda' })],
+    ['<a href="/?x=1" target="_blank">Ver detalle</a>', paso('clic', { rol: 'link', nombre: 'Ver detalle' })],
+    ['<button type="button" onclick="window.open(\'http://example.invalid/popup\')">Abrir ventana</button>', paso('clic', { rol: 'button', nombre: 'Abrir ventana' })],
+  ]) {
+    const demo = await levantarDemo({ build: 'build-demo', mutar: (dir) => reemplazar(dir, 'app/index.html', '<button type="button" data-cvdd-id="btn-nuevo-pedido">Nuevo pedido</button>', `<button type="button" data-cvdd-id="btn-nuevo-pedido">Nuevo pedido</button>\n    ${html}`) });
+    demos.push(demo);
+    const r = await agente(demo, [accion, paso('termine', {}, 'listo')]);
+    expect(r.codigo, `${r.salida}\n${r.error}`).toBe(1);
+    expect(r.error).not.toMatch(/\n\s+at /);
+    expect(r.proveedor.peticiones).toHaveLength(2);
+    expect(r.tenants).toHaveLength(1);
+    expect(await espacioExiste(demo, r.tenants[0])).toBe(false);
+    // Al modelo se le dice que esa acción no se pudo, y por qué; la pantalla de la aplicación sigue siendo la misma.
+    expect(r.proveedor.peticiones[1].mensaje, html).toContain('no se pudo (esa acción abría una ventana nueva y CVDD no la dejó abrir)');
+    expect(r.proveedor.peticiones[1].mensaje).toContain('- button "Nuevo pedido"');
+    expect(r.proveedor.peticiones[1].mensaje).not.toContain('example.invalid');
+  }
+});
+
+test('el paso de una acción se reconoce aunque el elemento esté dentro de otros con ancla que no son de ningún paso', async () => {
+  const demo = await levantarDemo({
+    build: 'build-demo',
+    mutar: (dir) => reemplazar(dir, 'app/index.html', '<button type="button" data-cvdd-id="btn-nuevo-pedido">Nuevo pedido</button>', '<span data-cvdd-id="btn-nuevo-pedido"><span data-cvdd-id="envoltorio-uno"><span data-cvdd-id="envoltorio-dos"><button type="button">Nuevo pedido</button></span></span></span>'),
+  });
+  demos.push(demo);
+  const r = await agente(demo, GUION_BUENO());
+  expect(r.codigo, `${r.salida}\n${r.error}`).toBe(0);
+  expect(r.salida).toMatch(/  ✔ 1\. .* — lo encontró sin dudar/);
+  expect(await espacioExiste(demo, r.tenants[0])).toBe(false);
+});

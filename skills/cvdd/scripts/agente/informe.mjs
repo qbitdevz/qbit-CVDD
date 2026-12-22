@@ -32,7 +32,7 @@ export function armarInforme({ journey, entorno = null, modelo, uso, limites, se
     aviso: !alcanzado && pasos.every((p) => p.encontrado && p.sinDudas) ? AVISO_REGLA : null,
     palabrasDelModelo: palabras ? { motivo: palabras, nota: NOTA_DEL_MODELO } : null,
     modelo: { proveedor: modelo.proveedor, id: modelo.id },
-    uso: { entrada: uso.entrada ?? 0, salida: uso.salida ?? 0, total, llamadas: uso.llamadas ?? 0 },
+    uso: { entrada: uso.entrada ?? 0, salida: uso.salida ?? 0, total, llamadas: uso.llamadas ?? 0, ...(uso.invalido ? { invalido: true } : {}) },
     acciones: { hechas: acciones.hechas, rechazadas: acciones.rechazadas, max: limites.maxAcciones },
     limites: { maxAcciones: limites.maxAcciones, maxTokens: limites.maxTokens },
   };
@@ -52,6 +52,7 @@ function textoDeUno(inf) {
   l.push(`CVDD agente · ${inf.journey} · ${inf.titulo}`);
   const { hechas, rechazadas } = inf.acciones;
   l.push(`Modelo: ${inf.modelo.proveedor} · ${inf.modelo.id} · ${plural(hechas, 'acción', 'acciones')}${rechazadas ? ` (${plural(rechazadas, 'rechazada', 'rechazadas')})` : ''} · ${miles(inf.uso.total)} tokens (${miles(inf.uso.entrada)} de entrada, ${miles(inf.uso.salida)} de salida) en ${plural(inf.uso.llamadas, 'llamada', 'llamadas')}`);
+  if (inf.uso.invalido) l.push(`⚠ El proveedor informó un uso de tokens que CVDD no puede usar: se contó como el tope de tokens (${miles(inf.limites.maxTokens)}).`);
   l.push('');
   l.push(`${inf.alcanzado ? '✔ Llegó al resultado esperado.' : '✖ No llegó al resultado esperado.'} Lo comprobó CVDD en la pantalla; no es la opinión del modelo.`);
   for (const c of inf.comprobacion) {
