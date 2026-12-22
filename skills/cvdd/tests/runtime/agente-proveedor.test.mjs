@@ -221,3 +221,110 @@ describe('La clave de la API: solo del entorno', () => {
     assert.equal(String(Object.values(p).map(String)).includes('CLAVE-DE-PRUEBA'), false);
   });
 });
+
+// ── S15 · D2 D3 D4 D6: la clave no vuelve, no sigue una redirección y un uso raro no baja el tope ─────────────────
+describe('la clave nunca vuelve, ni entera ni en pedazos', () => {
+  const FALSA = 'prueba-clave-falsa-123';
+  const con = (cuerpo, estado = 200, capturar) => crearProveedor({ proveedor: 'anthropic', modelo: 'claude-haiku-5-5', env: { ANTHROPIC_API_KEY: FALSA }, fetch: async (_u, init) => { capturar?.(init); return respuesta(cuerpo, estado); } });
+  const OK = (extra = {}) => ({ content: [{ type: 'tool_use', name: 'termine', input: { motivo: 'm' } }], usage: {}, ...extra });
+
+  test('en la entrada o el nombre de la herramienta', async () => {
+    const r = await con({ content: [{ type: 'tool_use', name: 'clic', input: { rol: 'button', nombre: `x ${FALSA}`, motivo: `eco ${FALSA}` } }], usage: {} }).decidir(PETICION);
+    assert.equal(JSON.stringify(r).includes(FALSA), false);
+    assert.equal(JSON.stringify(r).includes('prueba-c'), false);
+    const r2 = await con({ content: [{ type: 'tool_use', name: FALSA, input: {} }], usage: {} }).decidir(PETICION);
+    assert.equal(JSON.stringify(r2).includes(FALSA), false);
+  });
+
+  test('en cualquier campo de la entrada, anidado, en listas o como nombre de campo, y en el texto', async () => {
+    const entrada = { rol: 'button', [`campo ${FALSA}`]: 1, nombre: FALSA, lista: [FALSA, { hondo: `a${FALSA}b` }], otro: { x: { y: { z: FALSA } } } };
+    const r = await con({ content: [{ type: 'text', text: `texto ${FALSA}` }, { type: 'tool_use', name: 'clic', input: entrada }], usage: {} }).decidir(PETICION);
+    assert.equal(JSON.stringify(r).includes(FALSA), false);
+    assert.equal(JSON.stringify(r).includes('prueba-c'), false);
+    assert.equal(r.accion.nombre, 'clic');
+    assert.equal(r.accion.entrada.rol, 'button', 'lo que no es la clave queda igual');
+    assert.ok(r.texto.includes('[clave oculta]'));
+  });
+
+  test('una clave con forma de las de Anthropic también se oculta en la herramienta y en la entrada', async () => {
+    const otra = ['sk', 'ant', 'api03', 'OTRA-CLAVE-QUE-NO-ES-LA-MIA'].join('-');
+    const r = await con({ content: [{ type: 'tool_use', name: otra, input: { nombre: `x ${otra}`, motivo: otra } }], usage: {} }).decidir(PETICION);
+    assert.equal(JSON.stringify(r).includes('OTRA-CLAVE'), false);
+  });
+
+  test('cuando el texto del servidor se recorta encima de la clave', async () => {
+    for (const estado of [400, 401, 429, 529]) {
+      for (const cuerpo of [{ error: { type: 'e', message: `${'a'.repeat(185)} ${FALSA}` } }, { error: { type: `${'t'.repeat(50)}${FALSA}`, message: 'x' } }]) {
+        await assert.rejects(con(cuerpo, estado).decidir(PETICION), (e) => {
+          assert.equal(e.message.includes(FALSA.slice(0, 8)), false, e.message);
+          assert.equal(e.message.includes(FALSA), false, e.message);
+          return true;
+        });
+      }
+    }
+  });
+
+  test('la clave partida por espacios o saltos de línea que mete el servidor tampoco sale', async () => {
+    await assert.rejects(con({ error: { type: 'e', message: `${'a'.repeat(190)}\n${FALSA}\n${FALSA}` } }, 400).decidir(PETICION), (e) => {
+      assert.equal(e.message.includes('prueba-c'), false, e.message);
+      return true;
+    });
+  });
+
+  test('la clave no sigue una redirección', async () => {
+    let init = null;
+    await con(OK(), 200, (i) => { init = i; }).decidir(PETICION);
+    assert.ok(['error', 'manual'].includes(init.redirect), `redirect: ${init.redirect}`);
+    assert.equal(init.redirect, 'error');
+  });
+
+  test('si el servidor contesta con una redirección es un error del proveedor, sin seguirla ni copiar a dónde manda', async () => {
+    const pedidos = [];
+    const p = crearProveedor({
+      proveedor: 'anthropic', modelo: 'claude-haiku-5-5', env: { ANTHROPIC_API_KEY: FALSA },
+      fetch: async (url) => { pedidos.push(String(url)); return new Response(null, { status: 307, headers: { location: `https://otro.example.invalid/?k=${FALSA}` } }); },
+    });
+    await assert.rejects(p.decidir(PETICION), (e) => {
+      assert.ok(e instanceof ErrorProveedor);
+      assert.equal(e.estado, 307);
+      assert.match(e.message, /redirección/);
+      assert.equal(e.message.includes('otro.example'), false);
+      assert.equal(e.message.includes('prueba-c'), false);
+      return true;
+    });
+    assert.deepEqual(pedidos, [URL_ANTHROPIC], 'una sola llamada');
+  });
+
+  test('si fetch se niega a seguir la redirección el error no lleva la clave ni el destino', async () => {
+    const falla = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: new Error(`unexpected redirect to https://otro.example.invalid/${FALSA}`) }); };
+    await assert.rejects(crearProveedor({ proveedor: 'anthropic', modelo: 'claude-haiku-5-5', env: { ANTHROPIC_API_KEY: FALSA }, fetch: falla }).decidir(PETICION), (e) => {
+      assert.ok(e instanceof ErrorProveedor);
+      assert.match(e.message, /redirección/);
+      assert.equal(e.message.includes('otro.example'), false);
+      assert.equal(e.message.includes('prueba-c'), false);
+      return true;
+    });
+  });
+
+  test('un uso negativo o no numérico no descuenta del tope', async () => {
+    const r = await con(OK({ usage: { input_tokens: -100000, output_tokens: 10 } })).decidir(PETICION);
+    assert.ok(r.uso.entrada >= 0 && r.uso.salida >= 0);
+    assert.equal(r.uso.invalido, true, 'se avisa que el uso no se pudo usar');
+  });
+
+  test('un uso que no son números finitos y no negativos es «inválido»; ausente o cero no', async () => {
+    const malos = [{ input_tokens: -1 }, { output_tokens: -5 }, { input_tokens: '100' }, { output_tokens: '10' }, { input_tokens: null, output_tokens: 'x' }, { input_tokens: {} }, { output_tokens: [1] }, { cache_read_input_tokens: -3 }, { cache_creation_input_tokens: 'mucho' }, { input_tokens: true }, '{"input_tokens":1e999}', { input_tokens: 1.5e308, output_tokens: 1.5e308 }, 'texto', [1]];
+    for (const usage of malos) {
+      const cuerpo = typeof usage === 'string' && usage.startsWith('{') ? `{"content":[{"type":"tool_use","name":"termine","input":{"motivo":"m"}}],"usage":${usage}}` : OK({ usage });
+      const r = await con(cuerpo).decidir(PETICION);
+      assert.equal(r.uso.invalido, true, JSON.stringify(usage));
+      assert.ok(Number.isFinite(r.uso.entrada) && r.uso.entrada >= 0, JSON.stringify(usage));
+      assert.ok(Number.isFinite(r.uso.salida) && r.uso.salida >= 0, JSON.stringify(usage));
+    }
+    for (const usage of [{}, undefined, null, { input_tokens: 0, output_tokens: 0 }, { input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 5 }, { input_tokens: 7, output_tokens: null }]) {
+      const r = await con(OK({ usage })).decidir(PETICION);
+      assert.equal(r.uso.invalido, undefined, JSON.stringify(usage));
+    }
+    assert.deepEqual((await con(OK({ usage: { input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 5 } })).decidir(PETICION)).uso, { entrada: 17, salida: 3 });
+  });
+});

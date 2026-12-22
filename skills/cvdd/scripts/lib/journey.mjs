@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { parseYaml, YamlError } from './yaml.mjs';
+import { pareceClave, valorSeguro } from '../agente/texto.mjs';
 
 export const EVENTOS = ['click', 'cambio', 'visible'];
 export const MODOS = ['test', 'mision', 'ayuda'];
@@ -166,6 +167,8 @@ export const AGENTE_PREDETERMINADO = { proveedor: 'anthropic', modelo: 'claude-h
 const CLAVES_AGENTE = ['proveedor', 'modelo'];
 // El id de un modelo (`claude-haiku-5-5`, `gpt-x:latest`): una sola palabra de letras, números y `. _ : -`, sin espacios.
 export const RE_ID_MODELO = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+// Un id de modelo válido que además no parece una clave de API: una clave pegada donde va el modelo no se acepta (ni se repite en un mensaje).
+export const esIdModelo = (valor) => typeof valor === 'string' && RE_ID_MODELO.test(valor) && !pareceClave(valor);
 export const MENSAJE_ID_MODELO = 'tiene que ser el id de un modelo, sin espacios (por ejemplo claude-haiku-5-5)';
 
 // `agente` de cvdd.yaml (docs/cvdd.md §4.1, §11.1): qué proveedor y qué modelo usa el agente ingenuo (`cvdd agente`). Sin el bloque, o con
@@ -178,19 +181,19 @@ export function leerAgente(valor) {
   const problemas = [];
   for (const k of Object.keys(valor)) {
     if (!CLAVES_AGENTE.includes(k)) {
-      problemas.push(`agente.${k} no existe (las claves son «proveedor» y «modelo»${/clave|key|token|secret/i.test(k) ? '; la clave de la API va solo en la variable de entorno del proveedor' : ''})`);
+      problemas.push(`agente.${valorSeguro(k, 40)} no existe (las claves son «proveedor» y «modelo»${/clave|key|token|secret/i.test(k) ? '; la clave de la API va solo en la variable de entorno del proveedor' : ''})`);
     }
   }
   let proveedor = AGENTE_PREDETERMINADO.proveedor;
   if (valor.proveedor !== undefined && valor.proveedor !== null) {
     const dado = typeof valor.proveedor === 'string' ? valor.proveedor.trim() : valor.proveedor;
-    if (!PROVEEDORES_AGENTE.includes(dado)) problemas.push(`agente.proveedor «${valor.proveedor}» inválido (${PROVEEDORES_AGENTE.join(' o ')})`);
+    if (!PROVEEDORES_AGENTE.includes(dado)) problemas.push(`agente.proveedor «${valorSeguro(valor.proveedor, 40)}» inválido (${PROVEEDORES_AGENTE.join(' o ')})`);
     else proveedor = dado;
   }
   let modelo = AGENTE_PREDETERMINADO.modelo;
   if (valor.modelo !== undefined && valor.modelo !== null) {
     const dado = typeof valor.modelo === 'string' ? valor.modelo.trim() : null;
-    if (dado === null || !RE_ID_MODELO.test(dado)) problemas.push(`agente.modelo «${valor.modelo}» inválido: ${MENSAJE_ID_MODELO}`);
+    if (dado === null || !esIdModelo(dado)) problemas.push(`agente.modelo «${valorSeguro(valor.modelo, 60)}» inválido: ${MENSAJE_ID_MODELO}`);
     else modelo = dado;
   }
   if (problemas.length) return { problemas };

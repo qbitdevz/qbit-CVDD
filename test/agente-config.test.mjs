@@ -61,3 +61,45 @@ test('los proveedores que acepta cvdd.yaml son los que el agente sabe crear', ()
   assert.deepEqual(PROVEEDORES_AGENTE, ['anthropic']);
   assert.deepEqual(Object.keys(PROVEEDORES), PROVEEDORES_AGENTE);
 });
+
+// ── S15 · D8: lint solo repite valores en una línea y nunca uno que parece una clave ─────────────────────────────
+describe('cvdd lint no repite un valor que parece una clave ni más de una línea', () => {
+  const FALSA = ['sk', 'ant', 'api03', 'AbCdEfGhIjKlMnOpQrStUvWx'].join('-');
+  const largo = 'palabra '.repeat(40);
+  const casos = [
+    ['agente.proveedor', `agente:\n  proveedor: ${FALSA}\n`, 'agente.proveedor «(valor oculto)» inválido (anthropic)'],
+    ['agente.modelo', `agente:\n  modelo: ${FALSA}\n`, 'agente.modelo «(valor oculto)» inválido: tiene que ser el id de un modelo, sin espacios (por ejemplo claude-haiku-5-5)'],
+    ['una clave desconocida con la clave como nombre', `agente:\n  ${FALSA}: 1\n`, 'agente.(valor oculto) no existe (las claves son «proveedor» y «modelo»)'],
+    ['un proveedor largo', `agente:\n  proveedor: ${largo}\n`, `agente.proveedor «${largo.slice(0, 39)}…» inválido (anthropic)`],
+    ['un modelo largo', `agente:\n  modelo: ${largo}\n`, `agente.modelo «${largo.slice(0, 59)}…» inválido: tiene que ser el id de un modelo, sin espacios (por ejemplo claude-haiku-5-5)`],
+    ['una clave desconocida larga', `agente:\n  ${largo.trim()}: 1\n`, `agente.${largo.slice(0, 39)}… no existe (las claves son «proveedor» y «modelo»)`],
+  ];
+  for (const [nombre, bloque, mensaje] of casos) {
+    test(`error: ${nombre}`, () => {
+      const r = lint(proyecto({ config: conAgente(bloque) }));
+      assert.equal(r.code, 1);
+      assert.equal(r.stderr, '');
+      assert.ok(errores(r).includes(`✖ cvdd/cvdd.yaml: ${mensaje}.`), `${errores(r).join('\n')}\n— no tiene —\n${mensaje}`);
+      assert.equal(r.stdout.includes(FALSA), false, 'la clave no sale');
+      assert.equal(r.stdout.includes('AbCdEfGh'), false, 'ni un pedazo');
+    });
+  }
+
+  test('un valor con saltos de línea o caracteres de control sale en una sola línea', () => {
+    for (const bloque of ['agente:\n  proveedor: "uno\\ndos\\u001b[31mrojo"\n', 'agente:\n  modelo: "uno\\ndos\\u2028tres"\n']) {
+      const r = lint(proyecto({ config: conAgente(bloque) }));
+      assert.equal(r.code, 1, bloque);
+      const mias = r.stdout.split('\n').filter((l) => /agente\.(proveedor|modelo)/.test(l));
+      assert.equal(mias.length, 1, `una sola línea: ${r.stdout}`);
+      assert.match(mias[0], /«uno dos/);
+      assert.equal(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/.test(mias[0]), false);
+    }
+  });
+
+  test('un modelo válido y de nombre normal sigue sin error (con o sin guiones largos)', () => {
+    for (const modelo of ['claude-haiku-5-5', 'claude-opus-5-5', 'gpt-x:latest', 'mi-modelo-propio-2026-04-01-v2', 'task-management-model']) {
+      const r = lint(proyecto({ config: conAgente(`agente:\n  modelo: ${modelo}\n`) }));
+      assert.deepEqual(errores(r), [], modelo);
+    }
+  });
+});
