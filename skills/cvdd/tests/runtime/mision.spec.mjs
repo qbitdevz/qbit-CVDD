@@ -151,6 +151,25 @@ test.describe('con la demo correcta', () => {
     await sesion.descartar();
   });
 
+  test('el formulario de la persona rechaza «|» y «·» antes de enviar y dice cuál campo: la misión no empieza hasta corregirlo', async ({ page }) => {
+    const sesion = await sesionDeMision(demo);
+    await page.goto(sesion.url);
+    await page.locator('[data-cvdd-ui="persona-nombre"]').fill('Ana | Pérez');
+    await page.locator('[data-cvdd-ui="persona-rol"]').fill('encargado');
+    await page.locator('[data-cvdd-ui="persona-organizacion"]').fill('Distribuidora Norte');
+    await page.locator('[data-cvdd-ui="empezar"]').click();
+    await expect(page.locator('[data-cvdd-ui="persona-error"]')).toHaveText('Tu nombre no puede tener «|» ni «·»: escribilo sin esos caracteres.');
+    await page.locator('[data-cvdd-ui="persona-nombre"]').fill('Ana Pérez');
+    await page.locator('[data-cvdd-ui="persona-organizacion"]').fill('Distribuidora · Norte');
+    await page.locator('[data-cvdd-ui="empezar"]').click();
+    await expect(page.locator('[data-cvdd-ui="persona-error"]')).toHaveText('Tu organización no puede tener «|» ni «·»: escribilo sin esos caracteres.');
+    await expect(page.locator('.driver-popover')).toHaveCount(0);
+    await page.locator('[data-cvdd-ui="persona-organizacion"]').fill('Distribuidora Norte');
+    await page.locator('[data-cvdd-ui="empezar"]').click();
+    await expect(page.locator('.driver-popover')).toContainText('Paso 1 de 4');
+    await sesion.descartar();
+  });
+
   test('«Descargar resultado» baja el mismo resultado como un archivo JSON, listo para `mision.mjs registrar`', async ({ page }) => {
     const sesion = await sesionDeMision(demo);
     await page.goto(sesion.url);

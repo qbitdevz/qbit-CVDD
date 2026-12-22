@@ -113,8 +113,12 @@ export function crearControlLimites(limites, reloj = Date.now) {
 // ── Persona ──────────────────────────────────────────────────────────────────────────────────────────────
 // La misión pregunta quién la hace antes del primer paso (docs/cvdd.md §7.2, §8.2): nombre, rol y organización van en la
 // evidencia. Cada campo es una línea de texto: se juntan los espacios y los saltos de línea, se recortan los extremos y se
-// rechazan los caracteres de control. → { ok: true, persona } o { ok: false, campo, motivo } con el primer problema.
+// rechazan los caracteres de control, «|» y «·». → { ok: true, persona } o { ok: false, campo, motivo } con el primer problema.
 export const PERSONA_MAX = 100;
+// «|» y «·» separan los campos de la evidencia (la línea `persona:` y la propuesta `entregado: nombre · fecha · medio` para BCDD): se
+// rechazan acá, antes de enviar, con la misma regla del esquema del resultado (scripts/lib/resultado.mjs); también si una normalización
+// Unicode los produciría (NFC: U+0387 → «·»; NFKC: «｜» → «|»).
+const SEPARADORES = /[|·]/;
 const CAMPOS_PERSONA = [['nombre', 'tu nombre'], ['rol', 'tu rol'], ['organizacion', 'tu organización']];
 
 export function validarPersona(dada) {
@@ -125,6 +129,7 @@ export function validarPersona(dada) {
     const Etiqueta = `${etiqueta[0].toUpperCase()}${etiqueta.slice(1)}`;
     if (texto === '') return { ok: false, campo, motivo: `Escribí ${etiqueta} para empezar.` };
     if (/\p{Cc}/u.test(texto)) return { ok: false, campo, motivo: `${Etiqueta} tiene caracteres que no se pueden usar.` };
+    if (SEPARADORES.test(texto) || SEPARADORES.test(texto.normalize('NFKC'))) return { ok: false, campo, motivo: `${Etiqueta} no puede tener «|» ni «·»: escribilo sin esos caracteres.` };
     if ([...texto].length > PERSONA_MAX) return { ok: false, campo, motivo: `${Etiqueta} es demasiado largo (${PERSONA_MAX} caracteres como máximo).` };
     persona[campo] = texto;
   }

@@ -214,6 +214,10 @@ test('validarPersona: nombre, rol y organización, sin espacios de sobra y sin s
   assert.deepEqual(validarPersona({ nombre: 'a'.repeat(101), rol: 'b', organizacion: 'c' }), { ok: false, campo: 'nombre', motivo: 'Tu nombre es demasiado largo (100 caracteres como máximo).' });
   assert.equal(validarPersona({ nombre: 'a\u0000b', rol: 'b', organizacion: 'c' }).ok, false);
   assert.equal(validarPersona({ nombre: undefined, rol: 'b', organizacion: 'c' }).ok, false);
+  // S11 N1: «|» y «·» separan los campos de la evidencia; se rechazan en el formulario, con el motivo y el campo.
+  assert.deepEqual(validarPersona({ nombre: 'Ana | Pérez', rol: 'b', organizacion: 'c' }), { ok: false, campo: 'nombre', motivo: 'Tu nombre no puede tener «|» ni «·»: escribilo sin esos caracteres.' });
+  assert.deepEqual(validarPersona({ nombre: 'a', rol: 'jefe · norte', organizacion: 'c' }), { ok: false, campo: 'rol', motivo: 'Tu rol no puede tener «|» ni «·»: escribilo sin esos caracteres.' });
+  assert.deepEqual(validarPersona({ nombre: 'a', rol: 'b', organizacion: 'Ñandú · Cía' }), { ok: false, campo: 'organizacion', motivo: 'Tu organización no puede tener «|» ni «·»: escribilo sin esos caracteres.' });
   assert.equal(validarPersona(null).ok, false);
 });
 

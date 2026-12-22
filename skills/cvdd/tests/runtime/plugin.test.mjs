@@ -484,7 +484,11 @@ test('el `mode` de Vite, normalizado, es el entorno del build: va al módulo vir
   for (const [mode, esperado] of [['staging', 'staging'], ['QA', 'qa'], ['Preview', 'preview'], ['test', 'test']]) {
     const dir = proyectoMinimo();
     const salida = await compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode });
-    assert.match(jsEmitido(salida), new RegExp(`build-1[\`"'],\\w+=[\`"']${esperado}[\`"']`), `${mode}: el entorno «${esperado}» viaja justo después del build, en el bundle`);
+    // Lo que se puede observar sin depender de cómo minifica Vite: el entorno normalizado llega al código compilado como texto (y el
+    // `mode` tal cual lo escribió quien compila, no), y a cvdd/misiones.json.
+    const js = jsEmitido(salida);
+    assert.match(js, new RegExp(`[\`"']${esperado}[\`"']`), `${mode}: el entorno «${esperado}» está en el bundle`);
+    if (mode !== esperado) assert.doesNotMatch(js, new RegExp(`[\`"']${mode}[\`"']`), `${mode}: el nombre sin normalizar no llega al bundle`);
     assert.equal(JSON.parse(readFileSync(join(salida, 'cvdd', 'misiones.json'), 'utf8')).entorno, esperado, mode);
   }
   // Con espacios y mayúsculas, como lo deja la configuración: el módulo virtual exporta el nombre normalizado.
@@ -492,7 +496,7 @@ test('el `mode` de Vite, normalizado, es el entorno del build: va al módulo vir
   const p = cvdd({ raiz: dir, modo: 'validacion', env: BUILD });
   p.config({}, { command: 'build', mode: '  QA ' });
   assert.match(p.load('\0virtual:cvdd'), /^export const entorno = "qa";$/m);
-  assert.match(p.load('\0virtual:cvdd'), /arrancar\(\{ modo, build, entorno, journeys, /);
+  assert.match(p.load('\0virtual:cvdd'), /arrancar\(\{[^}]*\bentorno\b/);
   for (const modo of ['ayuda', 'off']) {
     const d = proyectoMinimo();
     const q = cvdd({ raiz: d, modo, env: BUILD });

@@ -1,6 +1,6 @@
 // `CVDD_MODO` y sus reglas de build (docs/cvdd.md §7.3), compartidas por el plugin de Vite y por la receta genérica
 // (generar.mjs) para webpack, Next o esbuild: una sola definición de qué se permite y dónde.
-import { cargarConfig, leerEntornosValidacion, pareceProduccion } from '../lib/journey.mjs';
+import { cargarConfig, leerEntornosValidacion, normalizarEntorno, pareceProduccion } from '../lib/journey.mjs';
 import { verificarNoProduccion } from '../playwright/siembra.mjs';
 
 export const MODOS_CVDD = ['off', 'ayuda', 'validacion'];
@@ -8,7 +8,7 @@ export const MODOS_CVDD = ['off', 'ayuda', 'validacion'];
 export const ENTORNOS_VALIDACION = ['staging', 'development', 'test', 'qa', 'preview'];
 // Qué nombres parecen producción lo decide `pareceProduccion` (lib/journey.mjs), la misma regla que valida
 // `entornos_validacion`: acá solo cambia el mensaje (lo que no está en la lista se rechaza igual).
-export { pareceProduccion };
+export { normalizarEntorno, pareceProduccion };
 
 // `opcion` (la de la herramienta) manda sobre la variable de entorno. Sin ninguna: off.
 export function leerModo(env, opcion) {
@@ -33,7 +33,7 @@ export function entornosValidacion(raiz) {
 export function clasificarEntorno(raiz, para) {
   const permitidos = entornosValidacion(raiz);
   const nombre = typeof para === 'string' ? para.trim() : '';
-  const normal = nombre.normalize('NFC').toLowerCase();
+  const normal = normalizarEntorno(nombre);
   return { nombre, normal, permitido: nombre !== '' && permitidos.includes(normal), permitidos };
 }
 

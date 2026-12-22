@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { construirBundle } from '../bundle/bundle.mjs';
 import { idBuild, validarIdBuild } from '../bundle/build-id.mjs';
-import { exigirBuild, leerModo, MODOS_CVDD, verificarBuild } from '../bundle/modo.mjs';
+import { exigirBuild, leerModo, MODOS_CVDD, normalizarEntorno, verificarBuild } from '../bundle/modo.mjs';
 
 export { leerModo, MODOS_CVDD };
 export const CONSTANTE = '__CVDD_MODO__';
@@ -64,7 +64,7 @@ export function cvdd({ raiz = process.cwd(), modo, build, entorno, esProduccion 
           modo: efectivo,
           build: efectivo === 'validacion' ? exigirBuild(build != null ? validarIdBuild(build, 'opción build') : idBuild({ raiz, env })) : null,
           // El entorno del build (el `mode` de Vite, ya aceptado por `verificarBuild`): va en la evidencia de cada misión.
-          entorno: efectivo === 'validacion' ? mode.trim().normalize('NFC').toLowerCase() : null,
+          entorno: efectivo === 'validacion' ? normalizarEntorno(mode) : null,
         });
         if (!r.ok) throw new Error(`CVDD: los journeys no son válidos, no se generó nada:\n${r.problemas.map((p) => `  · ${p}`).join('\n')}`);
         bundle = r.bundle;

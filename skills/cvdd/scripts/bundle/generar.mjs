@@ -11,7 +11,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { construirBundle } from './bundle.mjs';
 import { idBuild } from './build-id.mjs';
-import { exigirBuild, leerModo, verificarBuild } from './modo.mjs';
+import { exigirBuild, leerModo, normalizarEntorno, verificarBuild } from './modo.mjs';
 
 const USO = 'Uso:\n  generar.mjs [carpeta] [--modo ayuda|validacion] [--para NOMBRE] [--salida archivo.json]\n';
 
@@ -51,7 +51,7 @@ export function principal(argv, env = process.env) {
     verificarBuild({ modo, para: a.para, etiqueta: '--para', raiz, env });
     if (modo === 'validacion') {
       build = exigirBuild(idBuild({ raiz, env }));
-      entorno = a.para.trim().normalize('NFC').toLowerCase(); // `verificarBuild` ya comprobó que está en la lista
+      entorno = normalizarEntorno(a.para); // `verificarBuild` ya comprobó que está en la lista
     }
   } catch (e) {
     process.stderr.write(`${e.message}\n`);

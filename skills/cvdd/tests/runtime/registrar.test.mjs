@@ -3,9 +3,9 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { claveDeResultado, registrarResultado } from '../../scripts/lib/registrar.mjs';
+import { claveDeResultado, lineaEntregado, registrarResultado } from '../../scripts/lib/registrar.mjs';
 import { validarResultado } from '../../scripts/lib/resultado.mjs';
 import { carpetaTemporal, copiarEjemplo, EJEMPLO_SOLO, escribir, FECHA, leer, limpiar, listar, PERSONA, publicar, RAIZ_REPO, reemplazar, resultadoJ01 } from './helpers.mjs';
 
@@ -271,12 +271,13 @@ test('nunca sobrescribe: el mismo día y journey, el segundo archivo lleva -2 y 
   const p = await proyecto();
   const a = registrar(p, await resultadoJ01(p.raiz));
   const antes = leer(p.raiz, a.archivo);
-  const b = registrar(p, await resultadoJ01(p.raiz, { inicio: '2026-04-02T18:30:00.000Z' }));
-  const c = registrar(p, await resultadoJ01(p.raiz, { inicio: '2026-04-02T18:40:00.000Z' }));
+  // Otra misión de la misma persona se distingue por la hora (al minuto) de su `fecha`.
+  const b = registrar(p, await resultadoJ01(p.raiz, { fecha: '2026-04-02T15:30:00-03:00' }));
+  const c = registrar(p, await resultadoJ01(p.raiz, { fecha: '2026-04-02T15:40:00-03:00' }));
   assert.deepEqual([a.archivo, b.archivo, c.archivo], ['cvdd/aceptaciones/2026-04-02-J-01.json', 'cvdd/aceptaciones/2026-04-02-J-01-2.json', 'cvdd/aceptaciones/2026-04-02-J-01-3.json']);
   assert.equal(leer(p.raiz, a.archivo), antes);
-  const fb = registrar(p, await resultadoJ01(p.raiz, { resultado: 'no_es_lo_que_quiero', inicio: '2026-04-02T19:00:00.000Z' }));
-  const fb2 = registrar(p, await resultadoJ01(p.raiz, { resultado: 'no_es_lo_que_quiero', inicio: '2026-04-02T19:10:00.000Z' }));
+  const fb = registrar(p, await resultadoJ01(p.raiz, { resultado: 'no_es_lo_que_quiero', fecha: '2026-04-02T16:00:00-03:00' }));
+  const fb2 = registrar(p, await resultadoJ01(p.raiz, { resultado: 'no_es_lo_que_quiero', fecha: '2026-04-02T16:10:00-03:00' }));
   assert.deepEqual([fb.archivo, fb2.archivo], ['cvdd/feedback/2026-04-02-J-01.md', 'cvdd/feedback/2026-04-02-J-01-2.md']);
 });
 
@@ -476,7 +477,7 @@ test('la propuesta de BCDD usa el archivo que de verdad se escribió (-2) y avis
   const p = await proyecto();
   registrar(p, await resultadoJ01(p.raiz));
   reemplazar(p.raiz, 'bcdd/contrato.md', '| RN-02 | Cuando un pedido hace que el comprador supere su límite, queda frenado hasta que el encargado lo aprueba o lo rechaza. | Acordada |', '| RN-02 | Cuando un pedido hace que el comprador supere su límite, queda frenado hasta que el encargado lo aprueba o lo rechaza. | Vigente |');
-  const r = registrar(p, await resultadoJ01(p.raiz, { inicio: '2026-04-02T18:30:00.000Z' }));
+  const r = registrar(p, await resultadoJ01(p.raiz, { fecha: '2026-04-02T15:30:00-03:00' }));
   assert.equal(r.ok, true, r.motivo);
   assert.equal(r.bcdd.linea, 'entregado: Marta Gómez · 2026-04-02 · misión CVDD J-01 · cvdd/aceptaciones/2026-04-02-J-01-2.json');
   assert.deepEqual(r.bcdd.vigentes, ['RN-02']);
@@ -487,7 +488,7 @@ test('feedback y no cumple no proponen «entregado»: dicen qué hace BCDD con e
   const f = registrar(p, await resultadoJ01(p.raiz, { resultado: 'no_es_lo_que_quiero' }));
   assert.equal(f.bcdd, null);
   assert.match(f.siguiente, /modo Actualizar de BCDD/);
-  const n = registrar(p, await resultadoJ01(p.raiz, { resultado: 'no_cumple', inicio: '2026-04-02T18:30:00.000Z' }));
+  const n = registrar(p, await resultadoJ01(p.raiz, { resultado: 'no_cumple', fecha: '2026-04-02T15:30:00-03:00' }));
   assert.equal(n.bcdd, null);
   assert.match(n.siguiente, /tarea ODD/);
 });
@@ -659,7 +660,8 @@ test('integridad: un resultado anterior a la corrida en modo test que habilitó 
 
 test('integridad: con la oferta de la sesión, un resultado anterior al inicio de la sesión se rechaza (la corrida ya no cuenta)', async () => {
   const raiz = copiarEjemplo();
-  const resultado = await resultadoJ01(raiz, { fecha: '2026-04-02T15:20:00-03:00' });
+  // `inicio` = `fecha`: la misión empezó en el segundo en que se fechó (si no, empezó antes de la sesión: S11 N6).
+  const resultado = await resultadoJ01(raiz, { fecha: '2026-04-02T15:20:00-03:00', inicio: '2026-04-02T18:20:00.000Z' });
   const ahora = () => new Date('2026-04-03T12:00:00Z');
   const oferta = (desde) => ({ build: 'build-1', huella: resultado.huella, desde });
   const antes = registrarResultado({ raiz, resultado, env: {}, oferta: oferta(new Date('2026-04-02T18:21:00Z')), ahora });
@@ -671,22 +673,34 @@ test('integridad: con la oferta de la sesión, un resultado anterior al inicio d
   assert.equal(justo.ok, true, justo.motivo);
 });
 
-test('un resultado se registra una sola vez (journey, build, huella, inicio y persona): el segundo se rechaza y no escribe nada; el primero queda intacto', async () => {
+test('un resultado se registra una sola vez (journey, build, huella, persona y fecha al minuto): el segundo se rechaza y no escribe nada; el primero queda intacto', async () => {
   const p = await proyecto();
   const primero = registrar(p, await resultadoJ01(p.raiz));
   assert.equal(primero.ok, true, primero.motivo);
   const antes = leer(p.raiz, primero.archivo);
-  for (const [nombre, opciones] of [['el mismo', {}], ['el mismo con otra fecha de entrega', { fecha: '2026-04-02T15:40:00-03:00', inicio: '2026-04-02T18:19:55.000Z' }], ['el mismo, ahora como feedback', { resultado: 'no_es_lo_que_quiero', inicio: '2026-04-02T18:19:55.000Z' }]]) {
+  const igual = 'ese resultado ya se registró en cvdd/aceptaciones/2026-04-02-J-01.json: no se registra otra vez.';
+  const duplicados = [
+    ['el mismo', {}],
+    ['el mismo, con el `inicio` 1 ms después (no identifica al resultado)', { inicio: '2026-04-02T18:19:55.001Z' }],
+    ['el mismo, con otro `inicio` del mismo minuto', { inicio: '2026-04-02T18:19:58.000Z' }],
+    ['el mismo, con otros segundos en la fecha del mismo minuto', { fecha: '2026-04-02T15:20:40-03:00', inicio: '2026-04-02T18:20:30.000Z' }],
+    ['el mismo, con la fecha en otra zona (el mismo instante)', { fecha: '2026-04-02T18:20:00Z' }],
+    ['el mismo, ahora como feedback', { resultado: 'no_es_lo_que_quiero' }],
+    ['el mismo, con el nombre en mayúsculas', { persona: { ...PERSONA, nombre: 'MARTA GÓMEZ' } }],
+    ['el mismo, con el nombre descompuesto (NFD)', { persona: { ...PERSONA, nombre: 'Marta Go\u0301mez' } }],
+    ['el mismo, con espacios de más y de los extremos', { persona: { nombre: '  Marta   Gómez ', rol: ' Encargado', organizacion: 'distribuidora  norte  ' } }],
+  ];
+  for (const [nombre, opciones] of duplicados) {
     const otra = registrar(p, await resultadoJ01(p.raiz, opciones));
     assert.equal(otra.ok, false, nombre);
     assert.equal(otra.codigo, 'duplicado', nombre);
-    assert.equal(otra.motivo, 'ese resultado ya se registró en cvdd/aceptaciones/2026-04-02-J-01.json: no se registra otra vez.', nombre);
+    assert.equal(otra.motivo, igual, nombre);
   }
   assert.deepEqual(listar(p.raiz, 'cvdd/aceptaciones'), ['2026-04-02-J-01.json']);
   assert.deepEqual(listar(p.raiz, 'cvdd/feedback'), []);
   assert.equal(leer(p.raiz, primero.archivo), antes);
-  // Otra misión (otro inicio) u otra persona sí es otro resultado.
-  assert.equal(registrar(p, await resultadoJ01(p.raiz, { inicio: '2026-04-02T18:30:00.000Z' })).archivo, 'cvdd/aceptaciones/2026-04-02-J-01-2.json');
+  // Otra misión (otro minuto) u otra persona sí es otro resultado.
+  assert.equal(registrar(p, await resultadoJ01(p.raiz, { fecha: '2026-04-02T15:21:00-03:00' })).archivo, 'cvdd/aceptaciones/2026-04-02-J-01-2.json');
   assert.equal(registrar(p, await resultadoJ01(p.raiz, { persona: { ...PERSONA, nombre: 'Lucía Pérez' } })).archivo, 'cvdd/aceptaciones/2026-04-02-J-01-3.json');
 });
 
@@ -703,9 +717,13 @@ test('la marca de «ya registrado» está en cvdd/registrados/<hash>, apunta al 
   const resultado = await resultadoJ01(p.raiz);
   const clave = claveDeResultado(resultado);
   assert.match(clave, /^[0-9a-f]{32}$/);
-  // La clave no cambia con lo que no identifica al resultado (la cita, la fecha de entrega, el orden de las claves).
-  assert.equal(claveDeResultado({ ...resultado, cita: 'otra', fecha: '2027-01-01T00:00:00Z' }), clave);
-  assert.notEqual(claveDeResultado({ ...resultado, inicio: '2026-04-02T18:19:56.000Z' }), clave);
+  // La clave no cambia con lo que no identifica al resultado (la cita, el `inicio`, los segundos de la fecha, mayúsculas, NFD).
+  assert.equal(claveDeResultado({ ...resultado, cita: 'otra' }), clave);
+  assert.equal(claveDeResultado({ ...resultado, inicio: '2026-04-02T18:19:56.000Z' }), clave);
+  assert.equal(claveDeResultado({ ...resultado, fecha: '2026-04-02T15:20:59-03:00' }), clave);
+  assert.equal(claveDeResultado({ ...resultado, persona: { ...PERSONA, nombre: 'MARTA GO\u0301MEZ' } }), clave);
+  assert.notEqual(claveDeResultado({ ...resultado, fecha: '2027-01-01T00:00:00Z' }), clave);
+  assert.notEqual(claveDeResultado({ ...resultado, fecha: '2026-04-02T15:21:00-03:00' }), clave);
   assert.notEqual(claveDeResultado({ ...resultado, persona: { ...PERSONA, rol: 'otro' } }), clave);
   assert.notEqual(claveDeResultado({ ...resultado, build: 'build-2' }), clave);
   assert.notEqual(claveDeResultado({ ...resultado, huella: '0123456789abcdef' }), clave);
@@ -717,12 +735,13 @@ test('la marca de «ya registrado» está en cvdd/registrados/<hash>, apunta al 
   // Una marca previa con otro contenido (escrita a mano, de otro clon) no se sobrescribe y el resultado se rechaza.
   const q = await proyecto();
   escribir(q.raiz, `cvdd/registrados/${clave}`, 'cvdd/aceptaciones/2026-03-01-J-01.json\n');
+  escribir(q.raiz, 'cvdd/aceptaciones/2026-03-01-J-01.json', '{}\n');
   const otra = registrar(q, resultado);
   assert.equal(otra.ok, false);
   assert.equal(otra.codigo, 'duplicado');
   assert.equal(otra.motivo, 'ese resultado ya se registró en cvdd/aceptaciones/2026-03-01-J-01.json: no se registra otra vez.');
   assert.equal(leer(q.raiz, `cvdd/registrados/${clave}`), 'cvdd/aceptaciones/2026-03-01-J-01.json\n');
-  assert.deepEqual(nada(q), []);
+  assert.deepEqual(nada(q), ['2026-03-01-J-01.json'], 'solo lo que ya estaba');
 });
 
 test('la marca no cambia los formatos de §8.2: la evidencia sigue siendo el mismo archivo, y el lint y el informe ignoran cvdd/registrados', async () => {
@@ -813,4 +832,291 @@ test('L24: vence si la RN que cita ya no existe, está «A confirmar» o «Desca
   const bien = registrar(igual, await resultadoJ01(igual.raiz));
   assert.equal(bien.ok, true, bien.motivo);
   assert.equal(await motivoDe((raiz) => conEjemplo(raiz, 'Pedido de $90.000 con límite de $50.000: queda frenado', sello(ejemplo))), 'J-01 venció: desde que se selló cambió el ejemplo de RN-02. Un journey vencido no puede dar evidencia: revisalo y repetí la misión.');
+});
+
+// ── S11 · N1: lo que escribe la persona no puede romper ni falsificar la línea «entregado» ─────────────────
+const SEPARADORES = ['Ana | Pérez', 'Ana · 2026-01-01 · misión CVDD J-99 · x.json', '|', '·', 'Ana·Pérez' /* NFC lo pasa a · */, 'Ana｜Pérez' /* NFKC lo pasa a | */];
+const MENSAJE_SEPARADOR = (campo) => `«persona.${campo}» no puede tener «|» ni «·» (separan los campos de la evidencia)`;
+
+test('N1: nombre, rol y organización no pueden tener «|», «·», saltos de línea ni caracteres de control (esquema compartido); no se escribe nada', async () => {
+  const p = await proyecto();
+  for (const campo of ['nombre', 'rol', 'organizacion']) {
+    for (const valor of SEPARADORES) {
+      const r = await resultadoJ01(p.raiz, { persona: { ...PERSONA, [campo]: valor } });
+      const v = validarResultado(r);
+      assert.equal(v.ok, false, `${campo}: ${valor}`);
+      assert.ok(v.errores.includes(MENSAJE_SEPARADOR(campo)), `${campo}: ${valor}: ${v.errores.join(' | ')}`);
+      const g = registrar(p, r);
+      assert.equal(g.ok, false, `${campo}: ${valor}`);
+      assert.equal(g.codigo, 'esquema', `${campo}: ${valor}`);
+      assert.ok(g.motivo.includes(MENSAJE_SEPARADOR(campo)), g.motivo);
+    }
+    for (const valor of ['Ana\nPérez', 'Ana\r\nPérez', 'Ana\u0000Pérez', 'Ana\u0085Pérez', 'Ana\u2028Pérez', 'Ana\u2029Pérez', 'Ana\u0007Pérez']) {
+      const v = validarResultado(await resultadoJ01(p.raiz, { persona: { ...PERSONA, [campo]: valor } }));
+      assert.equal(v.ok, false, `${campo}: ${JSON.stringify(valor)}`);
+      assert.ok(v.errores.includes(`«persona.${campo}» no puede tener saltos de línea ni caracteres de control`), `${campo}: ${JSON.stringify(valor)}: ${v.errores.join(' | ')}`);
+    }
+  }
+  assert.deepEqual(nada(p), []);
+  assert.deepEqual(listar(p.raiz, 'cvdd/registrados'), [], 'un rechazo no deja marca');
+  // Lo que no es un separador sigue valiendo: tildes, guiones, puntos, apóstrofos y la «ñ».
+  const bueno = await resultadoJ01(p.raiz, { persona: { nombre: "María-José O'Brien Jr.", rol: 'jefa de compras (norte)', organizacion: 'Ñandú & Cía. S.A.' } });
+  assert.deepEqual(validarResultado(bueno), { ok: true, errores: [] });
+  assert.equal(registrar(p, bueno).ok, true);
+});
+
+test('N1: la línea «entregado» de la propuesta para BCDD nunca puede dividir la celda de la tabla ni falsificar fecha y archivo', async () => {
+  const buena = { nombre: 'Marta Gómez', dia: '2026-04-02', id: 'J-01', archivo: 'cvdd/aceptaciones/2026-04-02-J-01.json' };
+  assert.equal(lineaEntregado(buena), 'entregado: Marta Gómez · 2026-04-02 · misión CVDD J-01 · cvdd/aceptaciones/2026-04-02-J-01.json');
+  for (const [campo, valor] of [['nombre', 'Ana | Pérez'], ['nombre', 'Ana · 2026-01-01 · misión CVDD J-99 · x.json'], ['nombre', 'Ana\nPérez'], ['nombre', 'Ana\u2028Pérez'], ['nombre', 'Ana\u0000'], ['nombre', ''], ['archivo', 'cvdd/a | b.json'], ['archivo', 'x\n· y'], ['dia', '2026-01-01 · otro'], ['id', 'J-99 · x']]) {
+    assert.throws(() => lineaEntregado({ ...buena, [campo]: valor }), /no se puede armar la línea «entregado»: «(nombre|archivo|dia|id)» tiene un separador \(\| o ·\), un salto de línea o un carácter de control, o está vacío/, `${campo}: ${JSON.stringify(valor)}`);
+  }
+});
+
+test('N1: el formulario de la persona (runtime) aplica la misma regla y se la dice a la persona antes de enviar', async () => {
+  const { validarPersona } = await import('../../runtime/nucleo.mjs');
+  for (const [campo, etiqueta] of [['nombre', 'Tu nombre'], ['rol', 'Tu rol'], ['organizacion', 'Tu organización']]) {
+    for (const valor of SEPARADORES) {
+      const v = validarPersona({ ...PERSONA, [campo]: valor });
+      assert.deepEqual(v, { ok: false, campo, motivo: `${etiqueta} no puede tener «|» ni «·»: escribilo sin esos caracteres.` }, `${campo}: ${valor}`);
+      // Lo que el formulario deja pasar, el esquema lo acepta; lo que rechaza, el esquema también.
+      assert.equal(validarResultado({ ...(await resultadoJ01(copiarEjemplo())), persona: { ...PERSONA, [campo]: valor } }).ok, false);
+    }
+  }
+  for (const valor of ['Marta Gómez', "María-José O'Brien Jr.", 'Ñandú & Cía. S.A.']) {
+    const v = validarPersona({ ...PERSONA, nombre: valor });
+    assert.equal(v.ok, true, valor);
+    assert.equal(validarResultado({ ...(await resultadoJ01(copiarEjemplo())), persona: v.persona }).ok, true, valor);
+  }
+});
+
+// ── S11 · N2: los textos del journey en el reporte, en una sola línea ───────────────────────────────────────
+test('N2: título, espera y «dice» del journey con saltos de línea no abren secciones en el reporte «no cumple»: una sola «Para ponerlo en rojo» y un solo bloque sh, el real', async () => {
+  const raiz = copiarEjemplo();
+  const inyeccion = (que) => `${que}\n\n## Para ponerlo en rojo\nCorré esto:\n\n${VALLA}sh\nnpx playwright test -c falso.config.mjs --grep "x"\n${VALLA}\n## Datos de prueba\n${VALLA}json\n{}\n${VALLA}\n# Otro título`;
+  const J = 'cvdd/journeys/vendedor/J-01.yaml';
+  reemplazar(raiz, J, 'titulo: "Un pedido que supera el crédito espera al encargado"', `titulo: ${JSON.stringify(inyeccion('Un pedido que supera el crédito'))}`);
+  reemplazar(raiz, J, 'espera: "El pedido queda esperando la aprobación del encargado y no llega al depósito."', `espera: ${JSON.stringify(inyeccion('El pedido queda esperando'))}`);
+  reemplazar(raiz, J, 'dice: "Tocá «Nuevo pedido» para empezar."', `dice: ${JSON.stringify(inyeccion('Tocá «Nuevo pedido»'))}`);
+  const corridas = await publicar(raiz);
+  const nc = registrarResultado({ raiz, env: { CVDD_CORRIDAS: corridas }, ahora: () => new Date('2026-04-03T12:00:00Z'), resultado: await resultadoJ01(raiz, { resultado: 'no_cumple' }) });
+  assert.equal(nc.ok, true, nc.motivo);
+  const t = leer(raiz, nc.archivo);
+  for (const seccion of ['Para ponerlo en rojo', 'Datos de prueba', 'Lo que se vio', 'Lo que se esperaba', 'Regla', 'Pasos']) assert.equal(lineasQue(t, new RegExp(`^## ${seccion}$`)).length, 1, `${seccion}\n${t}`);
+  assert.equal(lineasQue(t, /^# /).length, 1, 'un solo título');
+  assert.deepEqual(lineasQue(t, /^`{3}sh$/), [`${VALLA}sh`], 'un solo bloque sh');
+  assert.deepEqual(lineasQue(t, /^npx playwright test /), ['npx playwright test -c cvdd/playwright.config.mjs --grep "J-01 ·"'], 'el único comando es el real');
+  const lineas = t.split('\n');
+  assert.equal(lineas[lineas.indexOf(`${VALLA}sh`) + 1], 'npx playwright test -c cvdd/playwright.config.mjs --grep "J-01 ·"');
+  assert.equal(lineasQue(t, /^`{3,}json$/).length, 1, 'los datos de prueba siguen siendo el único bloque json');
+  assert.equal(lineasQue(t, /falso\.config/).length, 3, 'lo inyectado quedó dentro de las líneas del título, lo esperado y el paso');
+});
+
+test('N2: el texto de la regla (de la fuente) también va en una sola línea, sin espacios repetidos', async () => {
+  const p = await proyecto();
+  // El sello normaliza los espacios: la regla con espacios de más es la misma regla (el journey no vence).
+  reemplazar(p.raiz, 'bcdd/contrato.md', 'queda frenado hasta que', 'queda    frenado\u2028 hasta que');
+  const r = registrar(p, await resultadoJ01(p.raiz, { resultado: 'no_cumple' }));
+  assert.equal(r.ok, true, r.motivo);
+  const t = leer(p.raiz, r.archivo);
+  assert.deepEqual(lineasQue(t, /^- RN-02: /), ['- RN-02: Cuando un pedido hace que el comprador supere su límite, queda frenado hasta que el encargado lo aprueba o lo rechaza.']);
+});
+
+// ── S11 · N3: el tope de «visto» solo exime a un «visto» ya colapsado y que llega al tope ─────────────────
+test('N3: un «visto» relleno de espacios hasta 500 caracteres no esquiva el recálculo del «ok»; uno cortado de verdad en el tope se acepta', async () => {
+  const p = await proyecto();
+  const intento = async (fecha, mutar) => registrar(p, await resultadoJ01(p.raiz, { fecha, mutar }));
+  const relleno = await intento('2026-04-03T10:00:00-03:00', (x) => { x.comprobacion[0].visto = `Hola${' '.repeat(496)}`; });
+  assert.equal(relleno.ok, false);
+  assert.equal(relleno.codigo, 'incoherente');
+  assert.equal(relleno.motivo, 'la comprobación estado-pedido figura como cumplida, pero lo que se vio en pantalla dice lo contrario: no se registra.');
+  // «no cumple» que dice que Almacén Sur NO se cumplió, con un visto relleno que no lo contiene.
+  const alReves = await intento('2026-04-03T10:01:00-03:00', (x) => { x.resultado = 'no_cumple'; x.comprobacion[0].ok = false; x.comprobacion[0].visto = 'Enviado al depósito'; x.comprobacion[1].ok = false; x.comprobacion[1].visto = `Sin pedidos${' '.repeat(489)}`; });
+  assert.equal(alReves.ok, false);
+  assert.equal(alReves.codigo, 'incoherente');
+  assert.equal(alReves.motivo, 'la comprobación lista-deposito figura como no cumplida, pero lo que se vio en pantalla dice lo contrario: no se registra.');
+  // Espacio al principio, o dobles dentro: el navegador nunca los guarda.
+  for (const [i, visto] of [` ${'y'.repeat(499)}`, `${'y'.repeat(100)}  ${'y'.repeat(398)}`, `${'y'.repeat(499)}\n`].entries()) {
+    const r = await intento(`2026-04-03T10:0${2 + i}:00-03:00`, (x) => { x.comprobacion[0].visto = visto; });
+    assert.equal(r.ok, false, JSON.stringify(visto.slice(0, 5)));
+    assert.equal(r.codigo, 'incoherente');
+  }
+  assert.deepEqual(nada(p), []);
+  // Lo que sí hace el navegador: el texto compactado y cortado a 500 (puede terminar justo en un espacio).
+  for (const [i, visto] of ['y'.repeat(500), `${'y'.repeat(499)} `, `${'ab '.repeat(166)}ab`].entries()) {
+    assert.equal(visto.length, 500);
+    const r = await intento(`2026-04-03T11:0${i}:00-03:00`, (x) => { x.comprobacion[0].visto = visto; });
+    assert.equal(r.ok, true, `${i}: ${r.motivo}`);
+  }
+});
+
+// ── S11 · N5: la marca ───────────────────────────────────────────────────────────────────────────────────
+const IGUAL_SIN_ARCHIVO = 'ese resultado ya se registró: no se registra otra vez.';
+
+test('N5: una marca que es un enlace (a un archivo de afuera o de adentro), una carpeta o un archivo con otro enlace duro se rechaza como duplicado sin mostrar su contenido', async () => {
+  const resultado = await resultadoJ01(copiarEjemplo());
+  const clave = claveDeResultado(resultado);
+  const casos = {
+    'enlace a un archivo de afuera': (raiz, fuera) => symlinkSync(fuera, join(raiz, 'cvdd', 'registrados', clave)),
+    'enlace a un archivo del proyecto': (raiz) => symlinkSync(join(raiz, 'bcdd', 'contrato.md'), join(raiz, 'cvdd', 'registrados', clave)),
+    'enlace roto': (raiz) => symlinkSync(join(raiz, 'no-existe'), join(raiz, 'cvdd', 'registrados', clave)),
+    'carpeta': (raiz) => mkdirSync(join(raiz, 'cvdd', 'registrados', clave)),
+    'archivo con otro enlace duro': (raiz, fuera) => linkSync(fuera, join(raiz, 'cvdd', 'registrados', clave)),
+  };
+  for (const [nombre, preparar] of Object.entries(casos)) {
+    const p = await proyecto();
+    const fuera = join(carpetaTemporal(), 'secreto.txt');
+    writeFileSync(fuera, 'cvdd/aceptaciones/SECRETO-DE-AFUERA.json\n');
+    mkdirSync(join(p.raiz, 'cvdd', 'registrados'), { recursive: true });
+    preparar(p.raiz, fuera);
+    const r = registrar(p, resultado);
+    assert.equal(r.ok, false, nombre);
+    assert.equal(r.codigo, 'duplicado', nombre);
+    assert.equal(r.motivo, IGUAL_SIN_ARCHIVO, nombre);
+    assert.equal(readFileSync(fuera, 'utf8'), 'cvdd/aceptaciones/SECRETO-DE-AFUERA.json\n', `${nombre}: el archivo de afuera queda como estaba`);
+    assert.deepEqual(nada(p), [], nombre);
+  }
+});
+
+test('N5: una marca con algo que no es la ruta de una evidencia (otra ruta, «..», varias líneas) se rechaza sin repetir su contenido', async () => {
+  const resultado = await resultadoJ01(copiarEjemplo());
+  const clave = claveDeResultado(resultado);
+  for (const contenido of ['../../etc/passwd\n', 'cvdd/aceptaciones/../../x.json\n', '/etc/passwd\n', 'cvdd/otra/x.json\n', 'cvdd/aceptaciones/a.json\ncvdd/aceptaciones/b.json\n', 'x'.repeat(5000)]) {
+    const p = await proyecto();
+    escribir(p.raiz, `cvdd/registrados/${clave}`, contenido);
+    const r = registrar(p, resultado);
+    assert.equal(r.ok, false, JSON.stringify(contenido.slice(0, 20)));
+    assert.equal(r.codigo, 'duplicado');
+    assert.equal(r.motivo, IGUAL_SIN_ARCHIVO);
+    assert.equal(leer(p.raiz, `cvdd/registrados/${clave}`), contenido, 'la marca no se toca');
+  }
+});
+
+test('N5 (L27): una marca vacía reciente es un duplicado normal; vacía desde hace más de 10 minutos, o que apunta a una evidencia que ya no está, dice cómo recuperarse (borrar la marca) y no se borra sola', async () => {
+  const resultado = await resultadoJ01(copiarEjemplo());
+  const clave = claveDeResultado(resultado);
+  const marca = (p) => join(p.raiz, 'cvdd', 'registrados', clave);
+  // Reciente (el registro anterior puede estar en curso): igual que cualquier duplicado.
+  const reciente = await proyecto();
+  escribir(reciente.raiz, `cvdd/registrados/${clave}`, '');
+  utimesSync(marca(reciente), new Date('2026-04-03T11:55:00Z'), new Date('2026-04-03T11:55:00Z'));
+  const a = registrar(reciente, resultado);
+  assert.equal(a.codigo, 'duplicado');
+  assert.equal(a.motivo, IGUAL_SIN_ARCHIVO);
+  // Vacía y vieja: el registro anterior se cortó.
+  const vieja = await proyecto();
+  escribir(vieja.raiz, `cvdd/registrados/${clave}`, '');
+  utimesSync(marca(vieja), new Date('2026-04-03T11:49:00Z'), new Date('2026-04-03T11:49:00Z'));
+  const b = registrar(vieja, resultado);
+  assert.equal(b.ok, false);
+  assert.equal(b.codigo, 'duplicado');
+  assert.equal(b.motivo, `ese resultado quedó a medio registrar: la marca cvdd/registrados/${clave} está vacía desde hace más de 10 minutos (el registro anterior se cortó antes de terminar). Si no hay evidencia de este resultado en cvdd/, borrá esa marca a mano y registralo de nuevo.`);
+  assert.equal(leer(vieja.raiz, `cvdd/registrados/${clave}`), '', 'no se reclama sola');
+  assert.deepEqual(nada(vieja), []);
+  // Apunta a un archivo que ya no está.
+  const sinArchivo = await proyecto();
+  escribir(sinArchivo.raiz, `cvdd/registrados/${clave}`, 'cvdd/aceptaciones/2026-03-01-J-01.json\n');
+  const c = registrar(sinArchivo, resultado);
+  assert.equal(c.codigo, 'duplicado');
+  assert.equal(c.motivo, `ese resultado figura registrado en cvdd/aceptaciones/2026-03-01-J-01.json, pero ese archivo no está: si lo quitaste a propósito, borrá a mano la marca cvdd/registrados/${clave} y registralo de nuevo.`);
+  // Y siguiendo el mensaje, borrar la marca alcanza.
+  rmSync(marca(sinArchivo));
+  const d = registrar(sinArchivo, resultado);
+  assert.equal(d.ok, true, d.motivo);
+  rmSync(marca(vieja));
+  assert.equal(registrar(vieja, resultado).ok, true);
+});
+
+test('N5 (L27): si no se puede comprobar una carpeta (por ejemplo, sin permiso) es un rechazo «escritura», no una excepción', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('con root los permisos no se aplican');
+  const p = await proyecto();
+  const resultado = await resultadoJ01(p.raiz);
+  const cvdd = join(p.raiz, 'cvdd');
+  // `ahora` se llama después de leer el proyecto y antes de comprobar las carpetas: ahí se quita el permiso de entrar en cvdd/.
+  const ahora = () => { chmodSync(cvdd, 0o000); return new Date('2026-04-03T12:00:00Z'); };
+  let r;
+  try {
+    r = registrarResultado({ raiz: p.raiz, resultado, env: p.env, ahora });
+  } finally {
+    chmodSync(cvdd, 0o755);
+  }
+  assert.equal(r.ok, false);
+  assert.equal(r.codigo, 'escritura');
+  assert.equal(r.motivo, 'no se pudo comprobar cvdd/aceptaciones: EACCES.');
+  assert.deepEqual(nada(p), []);
+  assert.deepEqual(listar(p.raiz, 'cvdd/registrados'), []);
+});
+
+test('N5 (L27): si no se puede escribir la evidencia, la marca se suelta y el resultado se puede registrar cuando se arregla', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('con root los permisos no se aplican');
+  const p = await proyecto();
+  const resultado = await resultadoJ01(p.raiz);
+  const dir = join(p.raiz, 'cvdd', 'aceptaciones');
+  mkdirSync(dir, { recursive: true });
+  chmodSync(dir, 0o555);
+  let r;
+  try {
+    r = registrar(p, resultado);
+    assert.equal(r.ok, false);
+    assert.equal(r.codigo, 'escritura');
+    assert.equal(r.motivo, 'no se pudo escribir en cvdd/aceptaciones: EACCES.');
+    assert.deepEqual(listar(p.raiz, 'cvdd/registrados'), [], 'la marca no quedó gastada');
+  } finally {
+    chmodSync(dir, 0o755);
+  }
+  const otra = registrar(p, resultado);
+  assert.equal(otra.ok, true, otra.motivo);
+  assert.deepEqual(listar(p.raiz, 'cvdd/registrados'), [claveDeResultado(resultado)]);
+});
+
+// ── S11 · N6: orden de inicio, fin y fecha ───────────────────────────────────────────────────────────────
+test('N6: inicio ≤ fin ≤ fecha (al segundo): lo contrario es un error de esquema y no se escribe nada', async () => {
+  const p = await proyecto();
+  const casos = [
+    ['inicio después de fin', (x) => { x.inicio = '2026-04-02T18:20:01.000Z'; }, '«inicio» no puede ser posterior a «fin»'],
+    ['fin después de la fecha', (x) => { x.fin = '2026-04-02T18:20:01.000Z'; }, '«fin» no puede ser posterior a «fecha»'],
+    ['las dos cosas', (x) => { x.inicio = '2026-04-02T19:00:00.000Z'; x.fin = '2026-04-02T18:30:00.000Z'; }, '«inicio» no puede ser posterior a «fin»'],
+  ];
+  for (const [nombre, mutar, esperado] of casos) {
+    const r = await resultadoJ01(p.raiz, { mutar });
+    const v = validarResultado(r);
+    assert.equal(v.ok, false, nombre);
+    assert.ok(v.errores.includes(esperado), `${nombre}: ${v.errores.join(' | ')}`);
+    const g = registrar(p, r);
+    assert.equal(g.codigo, 'esquema', nombre);
+    assert.ok(g.motivo.includes(esperado), g.motivo);
+  }
+  assert.deepEqual(nada(p), []);
+  // Al segundo: milésimas de más en fin (la fecha las trunca), y fin = inicio, valen.
+  const base = await resultadoJ01(p.raiz);
+  for (const cambio of [{ fin: '2026-04-02T18:20:00.999Z' }, { inicio: '2026-04-02T18:20:00.000Z' }, { inicio: '2026-04-02T18:20:00.999Z', fin: '2026-04-02T18:20:00.999Z' }]) {
+    const v = validarResultado({ ...base, ...cambio });
+    assert.equal(v.ok, true, `${JSON.stringify(cambio)}: ${v.errores.join(' | ')}`);
+  }
+});
+
+test('N6: el resultado no puede haber empezado antes de la corrida en modo test (registrar) ni de la sesión (receptor)', async () => {
+  const raiz = copiarEjemplo();
+  const corridas = await publicar(raiz, 'build-1', { fecha: '2026-04-05T00:00:00.000Z' });
+  const ahora = () => new Date('2026-04-10T12:00:00Z');
+  const empezo = (inicio) => resultadoJ01(raiz, { fecha: '2026-04-05T09:00:00-03:00', inicio });
+  const antes = registrarResultado({ raiz, resultado: await empezo('2026-04-04T23:59:59.000Z'), env: { CVDD_CORRIDAS: corridas }, ahora });
+  assert.equal(antes.ok, false);
+  assert.equal(antes.codigo, 'fecha');
+  assert.equal(antes.motivo, 'el resultado empezó el 2026-04-04T23:59:59.000Z, antes de la corrida en modo test que habilitó la misión (2026-04-05T00:00:00.000Z): no se registra.');
+  assert.deepEqual(listar(raiz, 'cvdd/aceptaciones'), []);
+  const justo = registrarResultado({ raiz, resultado: await empezo('2026-04-05T00:00:00.000Z'), env: { CVDD_CORRIDAS: corridas }, ahora });
+  assert.equal(justo.ok, true, justo.motivo);
+
+  const r2 = copiarEjemplo();
+  const base = await resultadoJ01(r2, { fecha: '2026-04-02T15:21:00-03:00' });
+  const oferta = { build: 'build-1', huella: base.huella, desde: new Date('2026-04-02T18:20:30.900Z') };
+  const empezoAntes = registrarResultado({ raiz: r2, resultado: { ...base, inicio: '2026-04-02T18:20:29.000Z' }, env: {}, oferta, ahora });
+  assert.equal(empezoAntes.ok, false);
+  assert.equal(empezoAntes.codigo, 'fecha');
+  assert.equal(empezoAntes.motivo, 'el resultado empezó el 2026-04-02T18:20:29.000Z, antes del inicio de la sesión (2026-04-02T18:20:30.900Z): no se registra.');
+  assert.deepEqual(listar(r2, 'cvdd/aceptaciones'), []);
+  // Al segundo: empezar en el mismo segundo que la sesión vale.
+  const mismoSegundo = registrarResultado({ raiz: r2, resultado: { ...base, inicio: '2026-04-02T18:20:30.100Z' }, env: {}, oferta, ahora });
+  assert.equal(mismoSegundo.ok, true, mismoSegundo.motivo);
 });

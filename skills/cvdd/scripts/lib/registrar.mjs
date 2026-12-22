@@ -12,18 +12,20 @@
 // antes de la corrida en modo test (o antes de la sesión) o si ya se registró: cada resultado se registra una sola vez, venga del
 // receptor o de `registrar`, y lo que lo garantiza es una marca en cvdd/registrados/<hash> (el formato de §8.2 no cambia).
 // Lo que escribe el navegador (la cita y lo que se vio) nunca puede abrir secciones del Markdown: la cita va como cita (`> `) y
-// cada «visto» y «texto» en una sola línea.
+// cada «visto» y «texto» en una sola línea; lo mismo los textos del journey (título, espera, pasos) y de las reglas en el reporte
+// «no cumple». El nombre, el rol y la organización de la persona no pueden tener «|», «·» ni saltos de línea (esquema), y la
+// línea «entregado» que se propone a BCDD se arma solo con partes sin separadores.
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { evaluarComprobacion, MAX_VISTO } from '../../runtime/nucleo.mjs';
 import { huellaJourney } from '../bundle/bundle.mjs';
-import { clasificarEntorno, pareceProduccion } from '../bundle/modo.mjs';
+import { clasificarEntorno, normalizarEntorno, pareceProduccion } from '../bundle/modo.mjs';
 import { dirCorridas, leerCorrida, verificarPublicacion } from '../playwright/publicacion.mjs';
 import { norm } from './contrato.mjs';
 import { cargarFuente, resolverRegla } from './fuente.mjs';
 import { cargarConfig, cargarJourneys } from './journey.mjs';
-import { validarResultado } from './resultado.mjs';
+import { tieneControlDeLinea, tieneSeparador, validarResultado } from './resultado.mjs';
 import { sellosDeRN } from './sello.mjs';
 
 const ESTADOS_SIN_MISION = ['a confirmar', 'descartada', 'descartado'];
@@ -32,16 +34,24 @@ const TIPO_DE = { aprobada: 'aceptacion', no_es_lo_que_quiero: 'feedback', no_cu
 const UN_DIA_MS = 24 * 3_600_000;
 const MAX_LINEA = 200;
 const LIBRO = 'cvdd/registrados';
+// Una marca vacía (el registro se cortó entre reservarla y escribir la evidencia) que lleva más de esto se informa como «a medio registrar».
+const MARCA_VACIA_VIEJA_MS = 10 * 60_000;
+// Lo único que una marca puede decir: la ruta de una evidencia que escribió CVDD (nada de «..», de otras carpetas ni de varias líneas).
+const RE_RUTA_DE_EVIDENCIA = /^cvdd\/(?:aceptaciones|feedback|no-cumple)\/[\w.-]{1,120}\.(?:json|md)$/;
+const MAX_BYTES_MARCA = 400;
 
 const unir = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} y ${items.at(-1)}` : items[0]);
 const sinEspacios = (t) => t.replace(/\s+/g, ' ').trim();
 // Un texto de quien hizo la misión (lo que vio, lo que dice la comprobación) en UNA línea de Markdown: los saltos de línea y los
 // espacios repetidos (también U+2028 y U+2029) pasan a un espacio y se corta a `max` caracteres con «…». Así nunca abre una sección.
 function unaLinea(texto, max = MAX_LINEA) {
-  const linea = sinEspacios(String(texto));
+  const linea = sinEspacios(String(texto).replace(/\p{Cc}/gu, ' '));
   const letras = [...linea];
   return letras.length > max ? `${letras.slice(0, max - 1).join('')}…` : linea;
 }
+// Un texto del journey o de la regla (título, espera, lo que dice cada paso): también en una sola línea, pero entero (lo escribió quien
+// mantiene el journey y no se corta: es lo que hay que reproducir).
+const enUnaLinea = (texto) => unaLinea(texto, Number.POSITIVE_INFINITY);
 // La cita de la persona, entre « » y como cita de Markdown: `> ` al principio de CADA línea (también las vacías), así que lo que
 // escriba (una «## Lo que vio», una valla, un `---`) queda dentro de la cita y no es una sección del archivo.
 function citaMarkdown(cita) {
@@ -50,13 +60,27 @@ function citaMarkdown(cita) {
 }
 const dentroDe = (base, destino) => { const r = relative(base, destino); return r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r); };
 
-// Qué identifica a un resultado: la misión (journey, build y huella), cuándo empezó y quién la hizo. La copia que llega al receptor
-// y la que se descarga y se ingresa con `registrar` son el mismo resultado: dan la misma clave (32 caracteres hexadecimales).
+// Qué identifica a un resultado: la misión (journey, build y huella), quién la hizo (nombre, rol y organización, sin importar mayúsculas,
+// NFC/NFD ni espacios de más) y cuándo (la `fecha`, hasta el minuto, como instante: la misma hora en otra zona es la misma). El `inicio` no
+// entra: un archivo editado con otro `inicio` seguiría siendo la misma misión. La copia que llega al receptor y la que se descarga y se
+// ingresa con `registrar` son el mismo resultado: dan la misma clave (32 caracteres hexadecimales).
+const aClave = (t) => sinEspacios(String(t ?? '')).normalize('NFC').toLowerCase().normalize('NFC');
 export function claveDeResultado(r) {
-  const inicio = Date.parse(r.inicio);
-  const persona = ['nombre', 'rol', 'organizacion'].map((k) => sinEspacios(String(r.persona?.[k] ?? '')));
-  const material = JSON.stringify([r.journey, r.build, r.huella, Number.isFinite(inicio) ? new Date(inicio).toISOString() : r.inicio, ...persona]);
-  return createHash('sha256').update(material).digest('hex').slice(0, 32);
+  const instante = Date.parse(r.fecha);
+  const minuto = Number.isFinite(instante) ? new Date(Math.floor(instante / 60_000) * 60_000).toISOString() : String(r.fecha);
+  const persona = ['nombre', 'rol', 'organizacion'].map((k) => aClave(r.persona?.[k]));
+  return createHash('sha256').update(JSON.stringify([r.journey, r.build, r.huella, ...persona, minuto])).digest('hex').slice(0, 32);
+}
+
+// La línea que BCDD espera en la columna Fuente del REQ (docs/cvdd.md §8.2): `entregado: nombre · fecha · medio`. Va en una celda de
+// tabla y se separa por « · »: una parte con «|», «·», un salto de línea o un carácter de control la partiría o falsificaría la fecha y el
+// archivo. El esquema ya lo rechaza en la persona; acá se vuelve a comprobar, y una parte así (o vacía) lanza en vez de armar la línea.
+const parteInsegura = (t) => typeof t !== 'string' || t.trim() === '' || tieneControlDeLinea(t) || tieneSeparador(t);
+export function lineaEntregado({ nombre, dia, id, archivo }) {
+  for (const [campo, valor] of Object.entries({ nombre, dia, id, archivo })) {
+    if (parteInsegura(valor)) throw new Error(`no se puede armar la línea «entregado»: «${campo}» tiene un separador (| o ·), un salto de línea o un carácter de control, o está vacío`);
+  }
+  return `entregado: ${nombre} · ${dia} · misión CVDD ${id} · ${archivo}`;
 }
 
 // ── Formatos ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -95,20 +119,25 @@ const saleDelProyecto = (carpeta) => ({ ok: false, codigo: 'escritura', motivo: 
 // aunque esté roto) tiene que quedar dentro del proyecto. NO crea nada: la carpeta se crea después de esta comprobación (con
 // `crearCarpeta`), así que un enlace hacia afuera no deja carpetas fuera del proyecto. → { ok } o { ok: false, codigo, motivo }.
 function verificarCarpeta(raiz, carpeta) {
-  const base = realpathSync(raiz);
-  let actual = raiz;
-  for (const parte of carpeta.split('/')) {
-    actual = join(actual, parte);
-    try { lstatSync(actual); } catch (e) {
-      if (e.code === 'ENOENT') break; // lo que falta se crea debajo de una carpeta que ya está dentro
-      throw e;
+  try {
+    const base = realpathSync(raiz);
+    let actual = raiz;
+    for (const parte of carpeta.split('/')) {
+      actual = join(actual, parte);
+      try { lstatSync(actual); } catch (e) {
+        if (e.code === 'ENOENT') break; // lo que falta se crea debajo de una carpeta que ya está dentro
+        throw e;
+      }
+      let real;
+      try { real = realpathSync(actual); } catch { return saleDelProyecto(carpeta); } // enlace roto: apunta a algo que no existe
+      if (!dentroDe(base, real)) return saleDelProyecto(carpeta);
+      if (!statSync(real).isDirectory()) return { ok: false, codigo: 'escritura', motivo: `${carpeta} existe y no es una carpeta: no se escribe nada.` };
     }
-    let real;
-    try { real = realpathSync(actual); } catch { return saleDelProyecto(carpeta); } // enlace roto: apunta a algo que no existe
-    if (!dentroDe(base, real)) return saleDelProyecto(carpeta);
-    if (!statSync(real).isDirectory()) return { ok: false, codigo: 'escritura', motivo: `${carpeta} existe y no es una carpeta: no se escribe nada.` };
+    return { ok: true };
+  } catch (e) {
+    // Sin permiso, demasiados niveles de enlaces, disco…: un rechazo como cualquier otro (el receptor contesta 409), nunca una excepción.
+    return { ok: false, codigo: 'escritura', motivo: `no se pudo comprobar ${carpeta}: ${e.code ?? e.message}.` };
   }
-  return { ok: true };
 }
 // Crea la carpeta (ya verificada) y devuelve su ruta real; vuelve a comprobar que quedó dentro por si algo cambió en el medio.
 function crearCarpeta(raiz, carpeta) {
@@ -138,7 +167,7 @@ function escribirSinPisar(real, carpeta, ext, base, contenido) {
 
 // La marca de «este resultado ya se registró»: un archivo vacío `cvdd/registrados/<clave>` que se crea con «wx» (si ya existe,
 // no se pisa) ANTES de escribir la evidencia, y después apunta a ella. Es atómica entre procesos (el receptor y `registrar`).
-// → { ok: true, ruta } o { ok: false, previo } con el archivo de la evidencia anterior ('' si todavía no se anotó).
+// → { ok: true, ruta } o { ok: false, previa } con lo que se pudo saber de la marca que ya estaba (ver `leerMarca`).
 function reservarMarca(real, clave) {
   const ruta = join(real, clave);
   try {
@@ -146,19 +175,62 @@ function reservarMarca(real, clave) {
     return { ok: true, ruta };
   } catch (e) {
     if (e.code !== 'EEXIST') throw e;
-    let previo = '';
-    try { previo = readFileSync(ruta, 'utf8').trim(); } catch { /* ilegible: se dice sin archivo */ }
-    return { ok: false, previo: /^[\w./-]{1,200}$/.test(previo) ? previo : '' };
+    return { ok: false, previa: leerMarca(ruta) };
   }
 }
 
+// Qué dice una marca que ya estaba. Solo se LEE si es un archivo común, sin otro enlace duro, chico y dentro de cvdd/registrados (que ya
+// se comprobó que está dentro del proyecto): un enlace (también a un archivo del proyecto), una carpeta, un archivo grande o uno con otro
+// enlace duro puede apuntar a cualquier cosa, y su contenido no se lee ni se repite en el mensaje. Se abre sin seguir enlaces y se mira el
+// descriptor (no la ruta) para que no se pueda cambiar entre la comprobación y la lectura.
+// → { tipo: 'rara' } | { tipo: 'vacia', mtimeMs } | { tipo: 'ruta', evidencia } (la ruta de una evidencia que escribió CVDD) | { tipo: 'otra' }.
+function leerMarca(ruta) {
+  let fd;
+  try {
+    if (!lstatSync(ruta).isFile()) return { tipo: 'rara' };
+    fd = openSync(ruta, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1 || st.size > MAX_BYTES_MARCA) return { tipo: 'rara' };
+    if (st.size === 0) return { tipo: 'vacia', mtimeMs: st.mtimeMs };
+    const bytes = Buffer.alloc(st.size);
+    readSync(fd, bytes, 0, st.size, 0);
+    const texto = bytes.toString('utf8').trim();
+    return RE_RUTA_DE_EVIDENCIA.test(texto) ? { tipo: 'ruta', evidencia: texto } : { tipo: 'otra' };
+  } catch {
+    return { tipo: 'rara' };
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd); } catch { /* ya está cerrado */ } }
+  }
+}
+
+// El motivo de rechazo cuando la marca ya estaba. Una marca vacía desde hace más de 10 minutos (el registro anterior se cortó entre reservarla
+// y escribir) o que apunta a una evidencia que ya no está no se reclama sola —borrarla en medio de otro registro dejaría pasar dos veces el
+// mismo resultado—: el mensaje dice qué hacer (borrar la marca a mano).
+function motivoDeMarca(previa, { raiz, clave, ahoraMs }) {
+  const generico = 'ese resultado ya se registró: no se registra otra vez.';
+  if (previa.tipo === 'ruta') {
+    let falta = false;
+    try { lstatSync(join(raiz, previa.evidencia)); } catch (e) { falta = e.code === 'ENOENT'; }
+    return falta
+      ? `ese resultado figura registrado en ${previa.evidencia}, pero ese archivo no está: si lo quitaste a propósito, borrá a mano la marca ${LIBRO}/${clave} y registralo de nuevo.`
+      : `ese resultado ya se registró en ${previa.evidencia}: no se registra otra vez.`;
+  }
+  if (previa.tipo === 'vacia' && ahoraMs - previa.mtimeMs > MARCA_VACIA_VIEJA_MS) {
+    return `ese resultado quedó a medio registrar: la marca ${LIBRO}/${clave} está vacía desde hace más de 10 minutos (el registro anterior se cortó antes de terminar). Si no hay evidencia de este resultado en cvdd/, borrá esa marca a mano y registralo de nuevo.`;
+  }
+  return generico;
+}
+
 // ¿El `ok` de una comprobación es el que dan su tipo, su texto y lo que se vio? Se calcula con la misma función del navegador. `visto`
-// guarda como mucho MAX_VISTO caracteres: si llegó al tope, lo que está más allá no se ve ni se puede refutar (un `contiene` marcado
-// cumplido, o un `no_contiene` marcado no cumplido, con el texto fuera de lo guardado, vale).
+// guarda como mucho MAX_VISTO caracteres del texto ya compactado: si el navegador lo cortó en el tope, lo que está más allá no se ve ni se
+// puede refutar (un `contiene` marcado cumplido, o un `no_contiene` marcado no cumplido, con el texto fuera de lo guardado, vale). Esa
+// salida es solo para un `visto` que de verdad pudo salir del navegador así: ya compactado (sin espacios repetidos ni al principio) y
+// de exactamente MAX_VISTO caracteres; uno relleno de espacios hasta el tope no es un texto cortado y se recalcula como cualquiera.
+const cortadoEnElTope = (visto) => typeof visto === 'string' && visto.length === MAX_VISTO && visto.replace(/\s+/g, ' ') === visto && !/^\s/.test(visto);
 function okCoherente(c) {
   const [calculado] = evaluarComprobacion([{ ancla: c.ancla, [c.tipo]: c.texto }], () => c.visto);
   if (calculado.ok === c.ok) return true;
-  if (c.visto === null || c.visto.length < MAX_VISTO) return false;
+  if (!cortadoEnElTope(c.visto)) return false;
   return c.tipo === 'contiene' ? c.ok === true : c.ok === false;
 }
 
@@ -175,6 +247,10 @@ export function registrarResultado({ raiz, resultado, env = process.env, corrida
   if (!valido.ok) return no('esquema', `el resultado no es válido: ${valido.errores.join('; ')}.`);
   const id = resultado.journey;
   const persona = Object.fromEntries(['nombre', 'rol', 'organizacion'].map((k) => [k, sinEspacios(resultado.persona[k])]));
+  // El esquema ya lo rechaza; se vuelve a comprobar sobre lo que de verdad se escribe (nombre, rol y organización van en el archivo y
+  // el nombre en la línea «entregado»).
+  const insegura = Object.keys(persona).find((k) => parteInsegura(persona[k]));
+  if (insegura) return no('esquema', `el resultado no es válido: «persona.${insegura}» no puede tener «|» ni «·» (separan los campos de la evidencia), ni saltos de línea ni caracteres de control.`);
 
   const { config, problemas } = cargarConfig(raiz);
   if (!config || problemas.length) return no('proyecto', `no se pudo leer el proyecto: ${problemas.map((p) => `${p.archivo}: ${p.mensaje}`).join('; ')}`);
@@ -234,8 +310,9 @@ export function registrarResultado({ raiz, resultado, env = process.env, corrida
   } catch (e) {
     return no('proyecto', e.message);
   }
-  if (typeof oferta?.entorno === 'string' && oferta.entorno.trim() !== '' && oferta.entorno.trim().normalize('NFC').toLowerCase() !== entorno) {
-    return no('entorno', `el resultado es del entorno «${entorno}», pero la misión que se ofreció es del entorno «${oferta.entorno.trim().normalize('NFC').toLowerCase()}»: no se registra.`);
+  const ofrecido = normalizarEntorno(oferta?.entorno); // la misma normalización que `clasificarEntorno`; '' = no se sabe para qué entorno se compiló
+  if (ofrecido !== '' && ofrecido !== entorno) {
+    return no('entorno', `el resultado es del entorno «${entorno}», pero la misión que se ofreció es del entorno «${ofrecido}»: no se registra.`);
   }
 
   // El resultado tiene que ser el de la comprobación de este journey, y decidido como dice §8.
@@ -253,20 +330,29 @@ export function registrarResultado({ raiz, resultado, env = process.env, corrida
   if (resultado.resultado === 'no_cumple' && !fallida) return no('incoherente', 'el resultado dice «no_cumple» pero todas las comprobaciones se cumplieron: no se registra.');
 
   const fechaMs = Date.parse(resultado.fecha);
+  const inicioMs = Date.parse(resultado.inicio);
+  const alSegundo = (ms) => Math.floor(ms / 1000) * 1000;
   if (fechaMs > ahora().getTime() + UN_DIA_MS) return no('fecha', `la fecha del resultado (${resultado.fecha}) está en el futuro: no se registra.`);
   // Tampoco puede ser anterior a lo que lo habilitó: la sesión que lo ofreció, o la corrida en modo test sobre este build (§7.1).
-  // La fecha del resultado llega a los segundos: se compara con el segundo en que empezó la sesión o pasó la corrida.
+  // La fecha del resultado llega a los segundos: se compara con el segundo en que empezó la sesión o pasó la corrida. Lo mismo el `inicio`:
+  // la misión no pudo empezar antes de lo que la habilitó (la fecha ya no puede ser anterior al inicio: inicio ≤ fin ≤ fecha, esquema).
   if (oferta?.desde !== undefined) {
     const desde = Date.parse(oferta.desde instanceof Date ? oferta.desde.toISOString() : String(oferta.desde));
-    if (Number.isFinite(desde) && fechaMs < Math.floor(desde / 1000) * 1000) {
+    if (Number.isFinite(desde) && fechaMs < alSegundo(desde)) {
       return no('fecha', `el resultado es del ${resultado.fecha}, anterior al inicio de la sesión (${new Date(desde).toISOString()}): no se registra.`);
+    }
+    if (Number.isFinite(desde) && alSegundo(inicioMs) < alSegundo(desde)) {
+      return no('fecha', `el resultado empezó el ${resultado.inicio}, antes del inicio de la sesión (${new Date(desde).toISOString()}): no se registra.`);
     }
   } else if (!oferta) {
     const corrida = leerCorrida(dirDeCorridas, id);
     const paso = Date.parse(corrida?.fecha);
     if (!Number.isFinite(paso)) return no('fecha', `la corrida en modo test de ${id} no trae una fecha válida: corré los journeys otra vez.`);
-    if (fechaMs < Math.floor(paso / 1000) * 1000) {
+    if (fechaMs < alSegundo(paso)) {
       return no('fecha', `el resultado es del ${resultado.fecha}, anterior a la corrida en modo test que habilitó la misión (${corrida.fecha}): no se registra.`);
+    }
+    if (alSegundo(inicioMs) < alSegundo(paso)) {
+      return no('fecha', `el resultado empezó el ${resultado.inicio}, antes de la corrida en modo test que habilitó la misión (${corrida.fecha}): no se registra.`);
     }
   }
 
@@ -281,6 +367,10 @@ export function registrarResultado({ raiz, resultado, env = process.env, corrida
   // Primero se comprueba que las dos carpetas (la de la evidencia y la de las marcas) queden dentro del proyecto, y recién entonces
   // se crean; después se reserva la marca de «ya registrado» (atómica) y se escribe la evidencia. Si no se puede escribir, la marca se suelta.
   const [carpeta, ext] = CARPETAS[tipo];
+  if (tipo === 'aceptacion') {
+    // La línea para BCDD se prueba ANTES de escribir (con el nombre sin sufijo): si no se pudiera armar, no queda evidencia sin su línea.
+    try { lineaEntregado({ nombre: persona.nombre, dia, id, archivo: `${carpeta}/${dia}-${id}.${ext}` }); } catch (e) { return no('esquema', e.message); }
+  }
   for (const c of [carpeta, LIBRO]) {
     const v = verificarCarpeta(raiz, c);
     if (!v.ok) return no(v.codigo, v.motivo);
@@ -301,7 +391,7 @@ export function registrarResultado({ raiz, resultado, env = process.env, corrida
   } catch (e) {
     return no('escritura', `no se pudo escribir en ${LIBRO}: ${e.code ?? e.message}.`);
   }
-  if (!marca.ok) return no('duplicado', marca.previo ? `ese resultado ya se registró en ${marca.previo}: no se registra otra vez.` : 'ese resultado ya se registró: no se registra otra vez.');
+  if (!marca.ok) return no('duplicado', motivoDeMarca(marca.previa, { raiz, clave: claveDeResultado(resultado), ahoraMs: ahora().getTime() }));
 
   const escrito = escribirSinPisar(destino.real, carpeta, ext, `${dia}-${id}`, contenido);
   if (!escrito.ok) {
@@ -320,7 +410,7 @@ export function registrarResultado({ raiz, resultado, env = process.env, corrida
   return {
     ok: true, tipo, archivo, journey: id, resultado: resultado.resultado, persona, siguiente,
     bcdd: conBcdd
-      ? { req: journey.contrato.req, contrato: fuente.ruta, linea: `entregado: ${persona.nombre} · ${dia} · misión CVDD ${id} · ${archivo}`, vigentes: reglas.filter((r) => norm(r.estado) === 'vigente').map((r) => r.rn) }
+      ? { req: journey.contrato.req, contrato: fuente.ruta, linea: lineaEntregado({ nombre: persona.nombre, dia, id, archivo }), vigentes: reglas.filter((r) => norm(r.estado) === 'vigente').map((r) => r.rn) }
       : null,
   };
 }
@@ -353,26 +443,26 @@ function textoNoCumple({ id, journey, entrada, resultado, reglas, vistas, raiz, 
   const tituloTest = `${id} ·`;
   return [
     cabecera({ id, ...comun }, linea('build', `{ commit: ${yaml(resultado.build)}, entorno: ${yaml(resultado.entorno)} }`)),
-    `# No cumple: ${id} · ${journey.titulo}`,
+    `# No cumple: ${id} · ${enUnaLinea(journey.titulo)}`,
     '',
     'El sistema no hace lo que dice la regla. El contrato está bien: es un bug, no un cambio de requisito (docs/cvdd.md §8.1).',
     '',
     '## Regla',
-    ...reglas.map((r) => `- ${r.rn}: ${r.regla}`),
+    ...reglas.map((r) => `- ${enUnaLinea(r.rn)}: ${enUnaLinea(r.regla)}`),
     '',
     '## Lo que se esperaba',
-    journey.espera,
+    enUnaLinea(journey.espera),
     '',
     '## Lo que se vio',
     ...visto,
     '',
     '## Datos de prueba',
-    `Los que siembra el journey antes de empezar (\`datos\` de ${entrada.archivo}):`,
+    `Los que siembra el journey antes de empezar (\`datos\` de ${enUnaLinea(entrada.archivo)}):`,
     '',
     bloque('json', datos),
     '',
     '## Pasos',
-    ...journey.pasos.map((p, i) => `${i + 1}. ${p.ancla} (${p.evento}): ${p.dice}`),
+    ...journey.pasos.map((p, i) => `${i + 1}. ${enUnaLinea(p.ancla)} (${enUnaLinea(p.evento)}): ${enUnaLinea(p.dice)}`),
     '',
     '## Para ponerlo en rojo',
     `Para la tarea ODD: este comando corre el journey ${id} en modo test y tiene que fallar con la misma comprobación de arriba, antes de arreglar nada.`,
