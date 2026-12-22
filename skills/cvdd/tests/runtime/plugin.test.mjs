@@ -454,3 +454,10 @@ test('sin ningún journey con misión, validacion avisa pero compila', async () 
   assert.equal(avisos.length, 1);
   assert.match(avisos[0], /ningún journey con modo «mision» ni «ayuda»/);
 });
+
+// Review review-b260dc71b3133434 (R1): una letra no ASCII pegada a una palabra de producción sigue cortando la palabra,
+// como antes de 0087c38 (`prodø`, `prod名`, `livełódź`); las palabras de prueba con letras no ASCII no cambian.
+test('S9: una letra no ASCII sin descomponer corta la palabra de producción (como antes)', () => {
+  for (const n of ['prodø', 'prod名', 'liveł', 'øprod', 'produccionæ']) assert.equal(pareceProduccion(n), true, n);
+  for (const n of ['staging', 'prüfung', 'ensayo', 'qa-ø', 'product', 'prodeu']) assert.equal(pareceProduccion(n), false, n);
+});

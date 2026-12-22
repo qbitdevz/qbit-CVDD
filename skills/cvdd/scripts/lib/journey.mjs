@@ -89,7 +89,7 @@ function leerFuente(data, p) {
 // Nombres de producción (docs/cvdd.md §7.3): la única definición de qué parece producción, para `entornos_validacion` de
 // cvdd.yaml y para el build (modo.mjs). Un nombre «parece producción» si alguna de sus palabras es una de estas, sin
 // importar mayúsculas ni tildes. Las palabras son los tramos de letras o de números: se corta en todo lo que no sea
-// letra o número (`production-eu`, `prod_us`, `live.eu`) y también entre una letra y un número (`prod1`, `live2`,
+// letra a-z o dígito 0-9 (`production-eu`, `prod_us`, `live.eu`, `prodø`) y también entre una letra y un número (`prod1`, `live2`,
 // `eu-production1`). Antes se normaliza con NFKC (`ｐｒｏｄ` de ancho completo es `prod`; `producción` en NFC o NFD es la
 // misma palabra) y se quitan los caracteres de ancho cero (U+200B–U+200D, U+2060, U+FEFF). Una palabra de producción
 // pegada a otra palabra (`prodeu`, `liveeu`) no se detecta, porque no se puede cortar sin falsos positivos
@@ -100,7 +100,9 @@ export const NOMBRES_PRODUCCION = ['prod', 'production', 'produccion', 'producci
 export const normalizarNombreEntorno = (nombre) =>
   String(nombre).normalize('NFKC').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const PALABRAS_PRODUCCION = new Set(NOMBRES_PRODUCCION.map(normalizarNombreEntorno));
-export const pareceProduccion = (nombre) => (normalizarNombreEntorno(nombre).match(/\p{L}+|\p{N}+/gu) ?? []).some((palabra) => PALABRAS_PRODUCCION.has(palabra));
+// Las palabras son tramos de letras a-z o de dígitos 0-9, después de normalizar: cualquier otro carácter (también una letra
+// no ASCII que no se descompone, como `ø` o `名`) corta la palabra, así `prodø` sigue pareciendo producción.
+export const pareceProduccion = (nombre) => (normalizarNombreEntorno(nombre).match(/[a-z]+|[0-9]+/g) ?? []).some((palabra) => PALABRAS_PRODUCCION.has(palabra));
 
 // `entornos_validacion` de cvdd.yaml (docs/cvdd.md §7.3): para qué entornos se puede compilar `validacion`. Compara sin
 // mayúsculas ni espacios (y NFC/NFD da igual); una lista vacía, algo que no sea una lista de nombres o un nombre que
