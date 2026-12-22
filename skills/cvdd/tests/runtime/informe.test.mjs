@@ -170,3 +170,48 @@ test('CLI: opciones o carpetas que no existen son uso incorrecto (2), y lint y s
   assert.match(ayuda.stdout, /cvdd lint \[carpeta\]/);
   assert.equal(spawnSync(process.execPath, [CLI, 'lint', copiarEjemplo()], { encoding: 'utf8' }).status, 0);
 });
+
+// ── S10 D3: el orden es el de la hora real, no el del nombre del archivo ─────────────────────────────────────
+const evidencia = (persona, fecha) => `${JSON.stringify({
+  cvdd: 1, journey: 'J-01', contrato: { ruta: 'bcdd/contrato.md', version: 2, req: 'REQ-03', rn: ['RN-02'] }, sello: { 'RN-02': { regla: 'sha256:0d21927f8dce' } },
+  build: { commit: 'build-1', entorno: 'staging' }, persona: { nombre: persona, rol: 'encargado', organizacion: 'Distribuidora Norte' }, fecha, resultado: 'aprobada',
+  comprobacion: [{ ancla: 'estado-pedido', ok: true }],
+}, null, 2)}\n`;
+
+test('D3: la última aprobación sale de la fecha con hora y, si empatan, del número del sufijo: -10 es después de -9 y de -2, aunque el nombre ordene al revés', () => {
+  const raiz = copiarEjemplo();
+  escribir(raiz, 'cvdd/aceptaciones/2026-04-02-J-01.json', evidencia('Ana', '2026-04-02T09:00:00-03:00'));
+  escribir(raiz, 'cvdd/aceptaciones/2026-04-02-J-01-2.json', evidencia('Beto', '2026-04-02T10:00:00-03:00'));
+  escribir(raiz, 'cvdd/aceptaciones/2026-04-02-J-01-9.json', evidencia('Dora', '2026-04-02T11:00:00-03:00'));
+  escribir(raiz, 'cvdd/aceptaciones/2026-04-02-J-01-10.json', evidencia('Carla', '2026-04-02T11:00:00-03:00'));
+  const i = construirInforme(raiz);
+  assert.deepEqual(i.resultados.map((r) => r.archivo), [
+    'cvdd/aceptaciones/2026-04-02-J-01.json', 'cvdd/aceptaciones/2026-04-02-J-01-2.json', 'cvdd/aceptaciones/2026-04-02-J-01-9.json', 'cvdd/aceptaciones/2026-04-02-J-01-10.json',
+  ]);
+  assert.deepEqual(i.misiones[0].ultima, { archivo: 'cvdd/aceptaciones/2026-04-02-J-01-10.json', fecha: '2026-04-02', persona: 'Carla', vigente: true });
+  assert.match(formatearInforme(i), /^ {4}4 aprobadas \(última 2026-04-02 · Carla\), 0 con feedback, 0 «no cumple»\.$/m);
+});
+
+test('D3: con husos distintos manda el instante real, no el día del nombre del archivo', () => {
+  const raiz = copiarEjemplo();
+  // A: 2026-04-03 02:50 UTC (el nombre dice día 2). B: 2026-04-02 20:00 UTC (el nombre dice día 3).
+  escribir(raiz, 'cvdd/aceptaciones/2026-04-02-J-01.json', evidencia('Ana', '2026-04-02T23:50:00-03:00'));
+  escribir(raiz, 'cvdd/aceptaciones/2026-04-03-J-01.json', evidencia('Beto', '2026-04-03T01:00:00+05:00'));
+  const i = construirInforme(raiz);
+  assert.deepEqual(i.resultados.map((r) => r.persona), ['Beto', 'Ana']);
+  assert.equal(i.misiones[0].ultima.persona, 'Ana');
+  assert.equal(i.misiones[0].ultima.fecha, '2026-04-02');
+});
+
+test('D3: lo que no trae hora (feedback y «no cumple» llevan solo el día) se ordena por día y por el número del sufijo; una fecha ilegible cae al día del nombre', () => {
+  const raiz = copiarEjemplo();
+  const md = (dia) => `---\ncvdd: 1\njourney: J-01\ncontrato: { version: 2, req: REQ-03, rn: [RN-02] }\npersona: Marta Gómez · encargado · Distribuidora Norte\nfecha: ${dia}\n---\n\n## Lo que dijo\n> «x»\n`;
+  for (const n of ['', '-2', '-10', '-3']) escribir(raiz, `cvdd/feedback/2026-04-02-J-01${n}.md`, md('2026-04-02'));
+  escribir(raiz, 'cvdd/feedback/2026-04-01-J-01.md', md('2026-04-01'));
+  escribir(raiz, 'cvdd/aceptaciones/2026-04-05-J-01.json', evidencia('Ana', 'ayer'));
+  const i = construirInforme(raiz);
+  assert.deepEqual(i.resultados.map((r) => r.archivo), [
+    'cvdd/feedback/2026-04-01-J-01.md', 'cvdd/feedback/2026-04-02-J-01.md', 'cvdd/feedback/2026-04-02-J-01-2.md', 'cvdd/feedback/2026-04-02-J-01-3.md', 'cvdd/feedback/2026-04-02-J-01-10.md',
+    'cvdd/aceptaciones/2026-04-05-J-01.json',
+  ]);
+});

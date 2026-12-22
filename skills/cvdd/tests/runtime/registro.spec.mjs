@@ -3,12 +3,12 @@
 // si el receptor no se alcanza, «Descargar resultado» y `mision.mjs registrar` llegan al mismo lugar.
 import { test, expect } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { levantarDemo, sesionConReceptor } from './demo.mjs';
 import { createServer } from 'node:net';
 import { registrarResultado } from '../../scripts/lib/registrar.mjs';
-import { leer, limpiar, listar, PERSONA, publicar, RAIZ_REPO, resultadoJ01 } from './helpers.mjs';
+import { entornoSinPlaywright, leer, limpiar, listar, PERSONA, publicar, RAIZ_REPO, resultadoJ01 } from './helpers.mjs';
 
 const demos = [];
 const sesiones = [];
@@ -40,6 +40,11 @@ async function hacerLaMision(page, { persona = PERSONA, decision } = {}) {
   await ancla(page, 'btn-enviar-pedido').click();
   if (decision) await decision();
 }
+// Junta lo que dice el evento `cvdd:envio` (termina el envío al receptor) en window.__envios.
+const escucharEnvios = (page) => page.evaluate(() => {
+  window.__envios = [];
+  window.addEventListener('cvdd:envio', (e) => window.__envios.push(e.detail));
+});
 const esperarArchivos = async (demo, carpeta, n = 1) => {
   await expect.poll(() => listar(demo.dir, carpeta).length, { timeout: 10_000 }).toBe(n);
   return listar(demo.dir, carpeta);
@@ -56,8 +61,11 @@ test('el cliente aprueba: el resultado llega al receptor de la sesión y queda l
   expect(new URL(sesion.enlace).search).not.toContain('token');
 
   await page.goto(sesion.enlace);
+  await escucharEnvios(page);
   await hacerLaMision(page, { decision: async () => { await ui(page, 'aprobar').click(); } });
   await expect(ui(page, 'envio')).toHaveText('Listo: tu resultado ya quedó registrado.');
+  // El evento `cvdd:envio` avisa a la página que terminó el envío: acá, que el receptor lo registró.
+  await expect.poll(() => page.evaluate(() => window.__envios)).toEqual([{ ok: true, archivo: expect.stringMatching(/^cvdd\/aceptaciones\/\d{4}-\d{2}-\d{2}-J-01\.json$/) }]);
 
   const [archivo] = await esperarArchivos(demo, 'cvdd/aceptaciones');
   const r = await resultadoDe(page);
@@ -88,7 +96,7 @@ test('el cliente dice «no es lo que quiero»: queda cvdd/feedback/<fecha>-J-01.
   await hacerLaMision(page, { decision: async () => { await ui(page, 'cita').fill(cita); await ui(page, 'no-es-lo-que-quiero').click(); } });
   const [archivo] = await esperarArchivos(demo, 'cvdd/feedback');
   const t = leer(demo.dir, `cvdd/feedback/${archivo}`);
-  expect(t).toContain(`## Lo que dijo\n«${cita}»\n`);
+  expect(t).toContain(`## Lo que dijo\n> «${cita}»\n`);
   expect(t).toMatch(/^persona: Marta Gómez · encargado · Distribuidora Norte$/m);
   expect(listar(demo.dir, 'cvdd/aceptaciones')).toEqual([]);
   expect(await sesion.terminar()).toBe(0);
@@ -118,8 +126,10 @@ test('si el receptor no se alcanza, el navegador lo dice y «Descargar resultado
   hash.set('cvdd-receptor', 'http://127.0.0.1:9');
   url.hash = hash.toString();
   await page.goto(url.href);
+  await escucharEnvios(page);
   await hacerLaMision(page, { decision: async () => { await ui(page, 'aprobar').click(); } });
   await expect(ui(page, 'envio')).toContainText('No pudimos enviar el resultado automáticamente (no se pudo conectar con el receptor).');
+  await expect.poll(() => page.evaluate(() => window.__envios)).toEqual([{ ok: false, motivo: 'no se pudo conectar con el receptor' }]);
   expect(listar(demo.dir, 'cvdd/aceptaciones')).toEqual([]);
 
   const [descarga] = await Promise.all([page.waitForEvent('download'), ui(page, 'descargar').click()]);
@@ -150,6 +160,22 @@ test('el receptor rechaza lo que no es de la sesión: otra clave, otro origen y 
   expect(await sesion.terminar()).toBe(0);
 });
 
+test('S10: con --dist la sesión sabe para qué entorno se compiló el build: un resultado de otro entorno no se registra, el navegador lo dice y queda para descargar', async ({ page }) => {
+  const demo = await levantarDemo({ build: 'build-demo' });
+  demos.push(demo);
+  const ruta = join(demo.salida, 'cvdd', 'misiones.json');
+  expect(JSON.parse(readFileSync(ruta, 'utf8')).entorno).toBe('staging');
+  writeFileSync(ruta, JSON.stringify({ ...JSON.parse(readFileSync(ruta, 'utf8')), entorno: 'qa' }));
+  const sesion = await sesionConReceptor(demo, { args: ['--dist', demo.salida] });
+  sesiones.push(sesion);
+  await page.goto(sesion.enlace);
+  await hacerLaMision(page, { decision: async () => { await ui(page, 'aprobar').click(); } });
+  await expect(ui(page, 'envio')).toContainText('el resultado es del entorno «staging», pero la misión que se ofreció es del entorno «qa»: no se registra.');
+  expect(listar(demo.dir, 'cvdd/aceptaciones')).toEqual([]);
+  await expect(ui(page, 'descargar')).toBeVisible();
+  expect(await sesion.terminar()).toBe(0);
+});
+
 const puertoLibre = () => new Promise((ok) => {
   const srv = createServer().listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => ok(port)); });
 });
@@ -167,7 +193,7 @@ test('el comando del reporte «no cumple» pone el test de Playwright en rojo co
   const comando = /^(npx playwright test .*)$/m.exec(leer(roto.dir, r.archivo))[1];
   expect(comando).toBe('npx playwright test -c cvdd/playwright.config.mjs --grep "J-01 ·"');
   // Otro Playwright, aparte de este: sin las variables con las que este corre sus propios tests.
-  const limpio = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(PW|PLAYWRIGHT|TEST_|NODE_OPTIONS|FORCE_COLOR|CI$)/.test(k)));
+  const limpio = entornoSinPlaywright(process.env);
   const correr = async (dir) => spawnSync(comando, { shell: true, cwd: dir, encoding: 'utf8', env: { ...limpio, PORT: String(await puertoLibre()), CVDD_BUILD: 'build-demo' } });
 
   const enRojo = await correr(roto.dir);

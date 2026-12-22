@@ -1,6 +1,7 @@
 // Informe (docs/cvdd.md §11.1): «cobertura, vencidos, resultados y fricción». Solo lee: no escribe nada.
 //   · cobertura y vencidos: los de `cvdd lint` (una sola fuente de verdad);
-//   · resultados de las misiones: lo que hay en cvdd/aceptaciones/, cvdd/feedback/ y cvdd/no-cumple/ (§8), por journey;
+//   · resultados de las misiones: lo que hay en cvdd/aceptaciones/, cvdd/feedback/ y cvdd/no-cumple/ (§8), por journey y en el orden
+//     real (la hora de la `fecha`, luego el número del sufijo del archivo: nunca el orden de los nombres);
 //   · fricción: los resultados cuyo journey superó un límite (`limites.tiempo_maximo_s`, `errores_tolerados`), que se
 //     guarda en el campo `friccion` del resultado. La fricción por paso («más del triple de su referencia, o con abandono
 //     mayor al 20%», §10) necesita la telemetría de v0.4: acá no se calcula.
@@ -13,7 +14,7 @@ import { sellosDeRN } from './sello.mjs';
 import { parseYaml } from './yaml.mjs';
 
 const CARPETAS = [['cvdd/aceptaciones', 'aceptacion', 'json'], ['cvdd/feedback', 'feedback', 'md'], ['cvdd/no-cumple', 'no_cumple', 'md']];
-const RE_ARCHIVO = /^(\d{4}-\d{2}-\d{2})-(J-\d{2,})(?:-\d+)?\.(json|md)$/;
+const RE_ARCHIVO = /^(\d{4}-\d{2}-\d{2})-(J-\d{2,})(?:-(\d+))?\.(json|md)$/;
 
 const unir = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} y ${items.at(-1)}` : items[0]);
 const lista = (v) => (Array.isArray(v) ? v : []);
@@ -36,8 +37,11 @@ function encabezadoMd(texto) {
   return m ? parseYaml(m[1]) : null;
 }
 
+// Los resultados en el orden en que pasaron: por la hora real (la `fecha` con hora y zona de la evidencia; lo que solo trae el día, como el
+// feedback, vale por el día) y, si empatan, por el número del sufijo del archivo (`-2`, `-10`: numérico, no por nombre).
 function leerResultados(raiz, fuente) {
   const resultados = [];
+  const orden = new Map(); // resultado → [instante, sufijo]
   const ilegibles = [];
   for (const [carpeta, tipo, ext] of CARPETAS) {
     const dir = join(raiz, carpeta);
@@ -46,23 +50,27 @@ function leerResultados(raiz, fuente) {
     try { nombres = readdirSync(dir).sort(); } catch { continue; }
     for (const nombre of nombres) {
       const m = RE_ARCHIVO.exec(nombre);
-      if (!m || m[3] !== ext) continue;
+      if (!m || m[4] !== ext) continue;
       const archivo = `${carpeta}/${nombre}`;
       try {
         const texto = readFileSync(join(dir, nombre), 'utf8');
         const datos = ext === 'json' ? JSON.parse(texto) : encabezadoMd(texto);
         if (datos === null || typeof datos !== 'object') throw new Error('sin encabezado');
         const persona = typeof datos.persona === 'string' ? datos.persona.split(' · ')[0] : datos.persona?.nombre;
-        resultados.push({
+        const entrega = typeof datos.fecha === 'string' ? Date.parse(datos.fecha) : NaN;
+        const resultado = {
           archivo, tipo, journey: m[2], fecha: m[1], persona: typeof persona === 'string' ? persona : null,
           friccion: lista(datos.friccion).filter((f) => f && typeof f.tipo === 'string'),
           vigente: tipo === 'aceptacion' ? sigueVigente(fuente, datos.sello) : null,
-        });
+        };
+        orden.set(resultado, [ext === 'json' && Number.isFinite(entrega) ? entrega : Date.parse(`${m[1]}T00:00:00Z`), m[3] === undefined ? 1 : Number(m[3])]);
+        resultados.push(resultado);
       } catch {
         ilegibles.push(archivo);
       }
     }
   }
+  resultados.sort((a, b) => orden.get(a)[0] - orden.get(b)[0] || orden.get(a)[1] - orden.get(b)[1] || (a.archivo < b.archivo ? -1 : 1));
   return { resultados, ilegibles };
 }
 

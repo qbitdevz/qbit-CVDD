@@ -277,7 +277,7 @@ test('un journey solo de ayuda no se puede iniciar como misión, y un id que no 
 });
 
 // Una misión lanzada desde la página (sin `?cvdd=`), para tener en la mano el objeto que devuelve iniciarMision.
-async function lanzarEnPagina(page, sesion, opcionesJs) {
+async function lanzarEnPagina(page, sesion, opcionesJs, { presentar = true } = {}) {
   const url = new URL(sesion.url);
   url.searchParams.delete('cvdd');
   await page.goto(url.href);
@@ -289,7 +289,7 @@ async function lanzarEnPagina(page, sesion, opcionesJs) {
     window.__m = window.cvdd.iniciarMision('J-01', { alFriccion: (i) => window.__fr.push(i), alError: (e) => { window.__err = e.message; }, ...extra });
     window.__fin = window.__m.terminada.then((r) => ({ valor: r }));
   }, opcionesJs);
-  await presentarse(page);
+  if (presentar) await presentarse(page);
 }
 // Lo que dice `terminada` en un tiempo razonable, o 'pendiente' si nunca se cumple.
 const finDe = (page, ms = 2500) => Promise.race([page.evaluate(() => window.__fin), new Promise((ok) => setTimeout(() => ok('pendiente'), ms))]);
@@ -335,5 +335,32 @@ test('el límite de tiempo mide los pasos guiados: lo que la persona tarda en de
   expect(r.friccion).toEqual([]);
   expect(r.duracion_s).toBeLessThanOrEqual(2);
   expect(await page.evaluate(() => window.__fr)).toEqual([]);
+  await sesion.descartar();
+});
+
+test('S10: si falla algo al empezar la guía (después de decir quién es la persona) se avisa con alError, se quita el panel y `terminada` se cumple con null', async ({ page }) => {
+  const { sesion } = await nuevaMision();
+  const errores = [];
+  page.on('pageerror', (e) => errores.push(e.message));
+  // El reloj de la misión se rompe justo al empezar: antes quedaba una página en blanco y `terminada` colgada.
+  await lanzarEnPagina(page, sesion, '{ ahora: () => { throw new Error("reloj roto"); } }');
+  expect(await finDe(page)).toEqual({ valor: null });
+  await expect(panel(page)).toHaveCount(0);
+  await expect(page.locator('.driver-popover')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__err)).toBe('reloj roto');
+  expect(errores).toEqual([]);
+  await sesion.descartar();
+});
+
+test('S10: cancelar() mientras se pregunta quién es la persona cumple `terminada` con null y quita el panel: la guía nunca empieza', async ({ page }) => {
+  const { sesion } = await nuevaMision();
+  await lanzarEnPagina(page, sesion, '{}', { presentar: false });
+  await expect(page.locator('[data-cvdd-ui="persona"]')).toBeVisible();
+  await page.evaluate(() => window.__m.cancelar());
+  expect(await finDe(page)).toEqual({ valor: null });
+  await expect(panel(page)).toHaveCount(0);
+  await expect(page.locator('.driver-popover')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__err)).toBeNull();
+  expect(await page.evaluate(() => window.cvdd.ultimoResultado)).toBeNull();
   await sesion.descartar();
 });

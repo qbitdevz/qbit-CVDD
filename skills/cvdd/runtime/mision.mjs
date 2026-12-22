@@ -107,9 +107,16 @@ export function iniciarMision(journey, opciones = {}) {
       }));
     };
 
+    // Si algo falla al empezar (o al preguntar quién es la persona) la página no se queda en blanco ni `terminada` colgada: se quita el
+    // panel, se avisa con `alError` y se cumple con null, como cuando falla el cierre de la misión.
     panel.pedirPersona().then((persona) => {
       if (cancelada || persona === null) return salir(null);
       return empezar(persona);
+    }).catch((e) => {
+      console.error(e);
+      panel.quitar();
+      alError?.(e);
+      salir(null);
     });
   });
 

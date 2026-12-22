@@ -47,7 +47,7 @@ test('una corrida que pasa en modo test registra el build y la huella, y habilit
   const corridas = join(carpetaTemporal(), 'c');
   const r = await correrPlaywright(dir, { CVDD_BUILD: 'build-7', CVDD_CORRIDAS: corridas });
   assert.equal(r.codigo, 0, r.salida);
-  const { bundle } = construirBundle(dir, { modo: 'validacion', build: 'build-7' });
+  const { bundle } = construirBundle(dir, { modo: 'validacion', build: 'build-7', entorno: 'staging' });
   const corrida = leerCorrida(corridas, 'J-01');
   assert.equal(corrida.resultado, 'passed');
   assert.equal(corrida.build, 'build-7');
@@ -63,7 +63,7 @@ test('con RN-02 rota el journey falla en modo test y la misión no se ofrece', a
   const r = await correrPlaywright(dir, { CVDD_BUILD: 'build-7', CVDD_CORRIDAS: corridas });
   assert.notEqual(r.codigo, 0, r.salida);
   assert.equal(leerCorrida(corridas, 'J-01').resultado, 'failed');
-  const { bundle } = construirBundle(dir, { modo: 'validacion', build: 'build-7' });
+  const { bundle } = construirBundle(dir, { modo: 'validacion', build: 'build-7', entorno: 'staging' });
   const [v] = verificarPublicacion({ dir: corridas, build: 'build-7', journeys: bundle.journeys });
   assert.equal(v.ok, false);
   assert.equal(v.motivo, 'J-01: en modo test no pasó sobre el build build-7: no se ofrece la misión.');
