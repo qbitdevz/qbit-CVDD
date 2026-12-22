@@ -17,11 +17,14 @@ REQ) it proves. `cvdd.yaml` declares which source rules: `fuente: { tipo: bcdd, 
 
 The full specification (in Spanish) is [`docs/cvdd.md`](docs/cvdd.md).
 
-> 🚧 **Status: version 0.4.** Journey format, seal and lint (v0.1); guided tour and client mission on
+> 🚧 **Status: version 0.5.** Journey format, seal and lint (v0.1); guided tour and client mission on
 > the real system (v0.2); evidence, client feedback, «no cumple» reports and `cvdd informe` (v0.3); help
 > tours in production (`window.cvdd.ayuda`), «what's new» tours from the contract's changes, PostHog events
-> after consent and per-step friction in `cvdd informe --eventos` (v0.4). The naive-agent check comes in
-> v0.5. The skill's instructions and CLI messages are in Spanish.
+> after consent and per-step friction in `cvdd informe --eventos` (v0.4); the naive agent, `cvdd agente`,
+> where a model with a browser tries a mission from the plain text alone and CVDD checks the result
+> (v0.5: run by hand only, never in CI or against production, key only from `ANTHROPIC_API_KEY`, and the
+> test environment's page content is sent to the provider, so use seeded test data). The skill's
+> instructions and CLI messages are in Spanish.
 
 ## Install
 
@@ -125,7 +128,7 @@ npm run test:e2e      # J-01 in Playwright against the demo app
 ```
 docs/cvdd.md                    specification
 skills/cvdd/SKILL.md            agent skill
-skills/cvdd/scripts/cvdd.mjs    CLI (lint, sellar, informe)
+skills/cvdd/scripts/cvdd.mjs    CLI (lint, sellar, informe, agente)
 skills/cvdd/scripts/mision.mjs  client missions: preparar, sesion (with a local result receiver) and registrar, which write evidence, feedback or a «no cumple» report into cvdd/ (never overwriting, never touching bcdd/)
 skills/cvdd/scripts/lib/        rules source (contract or reglas.md), journey, YAML, seal and lint
 skills/cvdd/scripts/playwright/ Playwright runner and seeding guard
