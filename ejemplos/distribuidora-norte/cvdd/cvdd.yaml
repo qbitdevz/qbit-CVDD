@@ -1,0 +1,7 @@
+cvdd: 1
+contrato: bcdd/contrato.md        # ruta al contrato BCDD que rige
+roles: [vendedor, encargado, administracion]
+idioma: es
+codigo: app                       # carpeta(s) donde se buscan los data-cvdd-id (por defecto, todo el proyecto)
+sin_mision:                       # reglas acordadas que no llevan misión propia, con su motivo
+  RN-01: "El límite lo fija Administración y J-01 lo usa como dato; no tiene misión propia."
