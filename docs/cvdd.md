@@ -333,6 +333,21 @@ una o más reglas, sin requisito).
 | `comprobacion` | Sí | Cómo se verifica el resultado de forma automática (sección 5.3). |
 | `limites` | No | Tiempo y errores tolerados antes de marcar fricción (sección 10). |
 | `modos` | No | En qué modos se usa: `test`, `mision`, `ayuda`. Por defecto, los tres. |
+| `novedades` | No | El texto de la tarjeta de novedad de este journey, por versión: `{ <versión>: "<texto>" }` (v0.4). Lo escribe el equipo; si no hay uno para esa versión, la tarjeta usa una plantilla fija con el `titulo`. Ver abajo y la sección 7.3. |
+
+**`novedades` (opcional).** Es lo único que viaja a producción de un cambio del contrato: el texto de los Cambios de BCDD (o de `reglas.md`) **nunca** llega a un bundle (sección 7.3). Cuando una
+versión cambia lo que muestra este journey, la tarjeta de novedad dice, por defecto, `Cambió cómo funciona: «<titulo>». ¿Querés ver el recorrido?`; si el equipo quiere decir otra cosa, la escribe acá:
+
+```yaml
+novedades:
+  2: "Ahora un pedido que pasa el crédito espera la aprobación del encargado."     # versión 2 del contrato (modo bcdd)
+  2026-12-12: "El descuento ya no se suma a otra promoción."                       # modo propia: la fecha de la línea de Cambios (o su «vN»)
+```
+
+La clave es el número de versión (`orden` de la entrada `### vN` del contrato) o, en modo `propia`, la fecha `AAAA-MM-DD` de la línea de Cambios o su `vN` si la lleva. Una clave que no es un número ni una fecha
+existente, o un valor que no es un texto, es un error de `validarJourney`. `cvdd lint` revisa cada texto como `dice` (sección 9: largo, frases y jerga, **error**) y **avisa** si lleva `|`, `·`, un correo o una serie de
+dígitos que parece un teléfono (7 o más; un importe con `$`, `€` o `£` y una fecha `AAAA-MM-DD` no cuentan): `J-01: «novedades.2» se ve en producción y no debería llevar datos de una persona (contiene un correo electrónico): sacalos.`
+El aviso nunca repite el texto. El build avisa lo mismo, sin cortar. El campo no entra a la huella del journey ni al bundle de `validacion`: es de la tarjeta.
 
 El bloque `contrato:` se llama y se escribe igual en los dos modos (sección 4.2); BCDD lo lee tal cual en
 `scripts/cobertura.mjs`. En modo `propia` es solo `version` y `rn`:
@@ -810,7 +825,7 @@ Con `CVDD_MODO=ayuda` (mode «production» incluido) la aplicación puede mostra
 | Llamada | Qué hace |
 |---|---|
 | `cvdd.ayuda(id)` | Lanza el tour del journey `id` (tiene que tener modo `ayuda`; si no, error). Con `{ primeraVez: true }` lo lanza solo si la persona no lo completó antes y devuelve `null` si ya lo hizo. |
-| `cvdd.ayuda()` | La ayuda de **esta pantalla**: los journeys de `ayuda` cuya `ruta` es la de la página. Con uno, lo lanza; con varios, abre un menú (**uno a la vez**: si ya hay uno abierto, es ese) que dice cuáles ya hizo la persona; sin ninguno, avisa en la consola. Lo que la persona elige del menú **corre aunque ya lo haya hecho**. |
+| `cvdd.ayuda()` | La ayuda de **esta pantalla**: los journeys de `ayuda` cuya `ruta` es la de la página. Con uno, lo lanza; con varios, abre un menú (**uno a la vez**: si ya hay uno abierto, es ese) que dice cuáles ya hizo la persona; sin ninguno, avisa en la consola. Lo que la persona elige del menú **corre aunque ya lo haya hecho**. Una segunda llamada con el menú abierto lo **vuelve a dibujar** con los items y el callback de esa llamada (y lo cierra si ya no hay menú que mostrar). |
 | `cvdd.ayuda(undefined, { primeraVez: true })` (o `cvdd.ayuda({ primeraVez: true })`) | La ayuda de esta pantalla ofrecida **solo si falta algo**: `primeraVez` filtra lo que se ofrece solo, no lo que la persona pide. Si ya completó todos los recorridos de la pantalla devuelve `null` y no abre nada; si le falta uno, lo lanza; si le faltan varios, el menú trae solo esos. |
 | `cvdd.yaVisto(id)` | `true` si la persona completó ese tour (por ejemplo, para quitar una insignia). |
 | `cvdd.usuario(id)` | Dice quién es la persona: lo que se recuerda es **por usuario**. Sin esto es un solo cajón del navegador. El id es solo la clave local: nunca se envía. Tiene que ser un texto no vacío (o un número): `undefined`, `null`, `''` u otra cosa se rechaza con un aviso en la consola (`CVDD: cvdd.usuario(id) necesita un identificador de texto no vacío (o un número); se sigue con el usuario anterior.`) y el usuario sigue siendo el de antes. Si ya se ofreció una novedad, se vuelve a decidir para esta persona (abajo). |
@@ -825,37 +840,41 @@ El botón «?» de la ayuda es de la aplicación (CVDD no dibuja ninguno en prod
 `cvdd:v1:<usuario>:novedades` (`{ "J-01|<origen>": 2 }`: hasta qué versión de las novedades vio). Solo ids de journey, fechas y números de versión; nada de lo que la
 persona escribió. Sin `localStorage` (modo privado, cuota llena, datos rotos) recuerda mientras la página siga abierta y nunca falla.
 
-**Tours de novedades.** Al compilar (`ayuda` y `validacion`) se lee la sección «Cambios» de la fuente de reglas, sin modificarla (`scripts/lib/cambios.mjs`):
+**Tours de novedades.** Al compilar (`ayuda` y `validacion`) se lee la sección «Cambios» de la fuente de reglas, sin modificarla (`scripts/lib/cambios.mjs`). **Privados por construcción:
+ningún texto de Cambios llega a un bundle.** Los Cambios solo deciden *qué journeys de `ayuda` tienen una novedad y de qué versión*; lo que dice la tarjeta no sale de ahí.
 
-- **Contrato BCDD** (`## 5. Cambios`, o `## 5. Changes`; en un contrato dividido, la de cada módulo): el formato de BCDD, una entrada `### vN — fecha — motivo` por versión,
+- **Dónde.** Contrato BCDD (`## 5. Cambios`, o `## 5. Changes`; en un contrato dividido, la de cada módulo): el formato de BCDD, una entrada `### vN — fecha — motivo` por versión,
   la más nueva arriba, con líneas `- **Etiqueta:** IDs y texto` (una línea que sigue sangrada continúa la anterior). En **modo `propia`** (`cvdd/reglas.md`, `## Cambios`) una
   línea por cambio que empieza con su fecha (`- 2026-12-12 · RN-02 ahora no se suma a otra promoción`; también en tabla, con un `vN` antes de la fecha si lo lleva).
-- Una entrada «**(redacción)**» (en su título: toda la entrada; en una línea: solo esa línea) **no es una novedad**, igual que las marcas internas de BCDD «Diferencia detectada»,
-  «Contradicción atajada», «construido a riesgo» y «Línea base».
-- **Solo las líneas de cambio, y solo su descripción** (en un contrato BCDD). Una línea es un cambio si lleva una de las etiquetas con que BCDD los escribe: «Nuevo»/«Nueva», «Modificado»/«Modificada», «Eliminado»/«Eliminada»,
-  «Regla modificada», «Regla nueva», «Regla eliminada», «Requisito nuevo/modificado/eliminado» y «Pasa a fuera de alcance» (sin distinguir mayúsculas ni tildes). Todo lo demás que BCDD o el equipo anotan en Cambios
-  **nunca llega a producción**: la aprobación del equipo o del cliente (`- Aprobado por el cliente: RN-02 y REQ-03 · Juan Pérez · mail · v3`), las entregas, las líneas sin etiqueta y cualquier línea con un nombre, un medio
-  («· mail», «· reunión», «· WhatsApp»…) o una versión («· v3») al final. De una línea de cambio solo viaja el texto de la descripción: lo que sigue a un « · » no. En modo `propia` (las líneas no llevan etiqueta) no cuentan las que
-  empiezan con «Aprobado…», «Entregado…», «Confirmó…» o «Aprobación del cliente/del equipo…», ni las que llevan medio o versión. Una línea también termina en U+2028, U+2029 y U+0085, no solo en el salto de línea: lo que sigue es otra
-  línea, con su etiqueta. **BCDD no define marcas de cambio en inglés** (la sección se lee como `## 5. Changes`, pero sus etiquetas son las de arriba): una entrada con etiquetas en inglés (`New:`, `Modified:`) no produce
-  novedades de texto.
-- Una línea de una entrada **que cita una RN o un REQ que cita un journey con modo `ayuda`** (con la tabla de equivalencias de ID, un ID viejo y el nuevo son el mismo) es una novedad de
-  ese journey. El journey muestra una pantalla «Novedad» antes de sus pasos: el texto sale de la línea, sin los ID ni la etiqueta, con «Cambió:», «Nuevo:» o «Se quitó:» delante
-  (`Cambió: pasa de aviso a aprobación obligatoria.`), hasta tres líneas por versión.
-- **Los textos cumplen la sección 9** (dos frases, 25 palabras, sin jerga): si el del contrato no la cumple, o de la línea no queda nada que decir, el texto es genérico
-  (`Esta pantalla cambió en la versión 2 del contrato. Repasá la guía para verlo.`) y el build avisa con una advertencia. **Nunca corta el build:** una entrada que no se entiende
-  (`### Versión tres`, una línea sin fecha en modo `propia`, texto fuera de una entrada, falta la sección) se avisa y se salta: `CVDD: bcdd/contrato.md: Cambios: no entendí la entrada «### Versión tres»
+- **Qué selecciona.** Una línea de una entrada **que cita una RN o un REQ que cita un journey con modo `ayuda`** (con la tabla de equivalencias de ID, un ID viejo y el nuevo son el mismo) y que es una
+  **línea de cambio** da una novedad a ese journey, para la versión de su entrada. En un contrato BCDD es de cambio si lleva una de las 13 etiquetas con que BCDD los escribe: «Nuevo»/«Nueva», «Modificado»/«Modificada»,
+  «Eliminado»/«Eliminada», «Regla modificada», «Regla nueva», «Regla eliminada», «Requisito nuevo/modificado/eliminado» y «Pasa a fuera de alcance» (sin distinguir mayúsculas ni tildes). En modo `propia` (sin etiquetas), si
+  no empieza con «Aprobado…», «Aprobó…», «Entregado…», «Entregó…», «Confirmado…», «Confirmó…» o «Aprobación del cliente/del equipo…». Una entrada (o una línea) «**(redacción)**» **no es una novedad**, igual que las marcas
+  internas de BCDD «Diferencia detectada», «Contradicción atajada», «construido a riesgo» y «Línea base», y las aprobaciones y entregas de BCDD. Una línea también termina en U+2028, U+2029 y U+0085, no solo en el salto de línea.
+  Esa decisión mira cómo es la línea, **no la usa para nada más**: no se copia ni una palabra a ningún archivo emitido (probado con nombres, correos, medios y fechas de aprobación escritos de todas las formas que se
+  encontraron: `— Zoilo Quispe, 2026-03-20, mail, v3`, `∙`, `·` sin espacios, `(confirmó zoilo.q@cliente.com)`, `aprobado por …`, una continuación sangrada, `Confirmó Rosa el cambio de RN-01`; `ayuda-produccion.test.mjs`).
+- **Una etiqueta desconocida avisa.** Una línea de un contrato BCDD que cita lo que muestra un journey de `ayuda` pero no lleva una etiqueta de cambio ni es una aprobación, una entrega o una marca interna de BCDD no se descarta
+  en silencio: `CVDD: bcdd/contrato.md: Cambios: la línea 77 cita lo que muestra J-01 pero no lleva una etiqueta de cambio de BCDD (Nuevo, Modificado, Eliminado, Regla modificada…): no genera novedad (si es un cambio, usá una de esas etiquetas).`
+  El aviso lleva el número de línea del archivo, **nunca su texto**. **BCDD no define marcas de cambio en inglés** (la sección se lee como `## 5. Changes`, pero sus etiquetas son las de arriba): una entrada con etiquetas en
+  inglés (`New:`, `Modified:`) no da novedades y avisa.
+- **Qué dice la tarjeta.** Una plantilla fija en español con el `titulo` del journey (que ya está en el bundle): `Cambió cómo funciona: «<titulo>». ¿Querés ver el recorrido?` y, en la pantalla inicial del tour, `Cambió cómo
+  funciona: «<titulo>». Te mostramos el recorrido.` Si el equipo escribió un texto para esa versión en `novedades` del journey (sección 5.1), la tarjeta y la pantalla inicial dicen ese texto en lugar de la plantilla. El texto
+  del equipo se revisa como `dice` (sección 9) y el lint avisa si lleva `|`, `·`, un correo o un teléfono. Si dos versiones están pendientes, la tarjeta es la de la más nueva y usa el texto de esa versión.
+- **Nunca corta el build.** Una entrada que no se entiende (`### Versión tres`, una línea sin fecha en modo `propia`, texto fuera de una entrada, falta la sección) se avisa y se salta: `CVDD: bcdd/contrato.md: Cambios: no entendí la entrada «### Versión tres»
   (tiene que ser «### vN — fecha — motivo»): no se usa para las novedades.` (el plugin lo muestra en el registro de Vite; `generar.mjs`, por stderr).
-- Al bundle llega solo `{ journey, origen, orden, textos }`: sin ID de RN o REQ, sin la ruta del contrato (el `origen` son 6 caracteres del hash de la ruta), sin el texto original. El
+- **Qué llega al bundle.** Solo `{ journey, origen, orden }` y, si el equipo lo escribió, `texto`: sin ID de RN o REQ, sin la ruta del contrato (el `origen` son 6 caracteres del hash de la ruta), sin ningún texto de los Cambios. El
   `orden` es el número de versión (modo `propia`: la fecha como AAAAMMDD).
 - **Una vez por persona y por versión.** Al cargar una pantalla se ofrece, como máximo una a la vez, la novedad de un journey de `ayuda` de esa ruta con «Ver cómo funciona» (el tour,
-  que empieza por la pantalla de la novedad) o «Ahora no»; cualquiera de las dos la da por vista. Quien ya vio la versión N de ese journey ve lo de las siguientes, juntas. Quien nunca
-  vio ninguna ve solo lo de la **última** versión del contrato (no se le cuenta la historia de una pantalla que recién conoce). Cerrar la pantalla de la novedad no es abandonar el paso 1 (y la novedad
+  que empieza por la pantalla de la novedad) o «Ahora no»; cualquiera de las dos la da por vista. Quien ya vio la versión N de ese journey ve las siguientes como una sola novedad (la de la más nueva). Quien nunca
+  vio ninguna ve solo la de la **última** versión del contrato (no se le cuenta la historia de una pantalla que recién conoce). Cerrar la pantalla de la novedad no es abandonar el paso 1 (y la novedad
   queda vista); cerrar el tour de una novedad ya empezado sí es abandonar el paso que seguía, con `modo: novedad`.
 - **Se decide para la persona que se conoce al mostrarla.** La novedad se elige al cargar la página, y la aplicación suele saber quién es la persona un poco después (`cvdd.usuario(id)`). Cuando lo dice, CVDD
   vuelve a decidir para esa persona: si ya vio esa versión, **retira el aviso** (no se queda en pantalla ni vuelve a salir en la carga siguiente); si le toca otro, lo cambia; si le toca el mismo, lo deja
-  como está; y si ya empezó el tour de la novedad, no lo interrumpe ni abre otro aviso encima. Lo que la persona responde queda anotado para **ella**, no para «anonimo». Conviene llamar a
+  como está. Lo que la persona responde queda anotado para **ella**, no para «anonimo». Conviene llamar a
   `cvdd.usuario(id)` apenas se sepa quién es: hasta entonces se ve el aviso de quien no se sabe quién es (un destello si la respuesta tarda).
+- **Nunca encima de una guía.** Mientras haya una guía abierta no se abre una tarjeta de novedad nueva: una guía está en curso desde que empieza hasta que se cierra (termina o la persona la cierra; no depende de que
+  el tour devuelva una promesa `terminado`), y `cvdd.usuario(id)` en ese lapso solo retira, nunca abre. Con `?cvdd=J-NN` en la dirección (sea con `&cvdd-modo=ayuda` o sin él, en un build de `ayuda`) esa carga **no ofrece ninguna
+  novedad por su cuenta**, tampoco si la aplicación llama a `cvdd.usuario(id)` antes de que el tour empiece; `cvdd.ofrecerNovedad()` a mano sigue funcionando.
 
 #### Receta genérica (webpack, Next, esbuild)
 
@@ -1056,13 +1075,15 @@ de la sesión y `mision.mjs registrar` (sección 7.2).
 
 ## 9. Texto para personas
 
-Los campos `titulo`, `dice` y `espera` los lee alguien en su primer día de trabajo.
+Los campos `titulo`, `dice`, `espera` y `novedades` los lee alguien en su primer día de trabajo.
 
 - Máximo dos frases y 25 palabras por paso.
 - Describe acciones y consecuencias de negocio: "Al aprobarlo, el pedido pasa al depósito".
 - Sin jerga técnica. El lint rechaza, entre otras: API, endpoint, payload, backend, frontend, DOM,
   query, schema, estado (en sentido técnico), null, token, request, response, JSON.
 - En el idioma del cliente, con la variante que usa el contrato.
+- `novedades` (sección 5.1) se revisa igual que `dice` (largo, frases y jerga son errores del lint) y además **avisa** si lleva `|`, `·`, un correo o una serie de dígitos que parece un teléfono: es un texto que se
+  ve en producción tal cual y no es lugar para datos de personas. La plantilla de la tarjeta (`Cambió cómo funciona: «<titulo>»…`) es fija y la lleva el runtime: el texto de los Cambios del contrato nunca se muestra.
 
 ## 10. Telemetría de uso
 
@@ -1105,7 +1126,7 @@ Reglas:
   persona escribe o elige, el `valor` y el `dice` del paso, la cita, lo que se vio, el nombre y el rol de quien hace la misión no tienen por dónde entrar (se prueba escribiendo un
   secreto en un paso `cambio` y revisando cada llamada al cliente, en un navegador real con un cliente que anota todo lo que se le hace). Cada evento lleva **exactamente** estas propiedades y ninguna más:
   `cvdd_journey_iniciado` → `journey`, `modo`; `cvdd_paso_completado` → `journey`, `modo`, `paso`, `ancla`, `ms`; `cvdd_journey_abandonado` → `journey`, `modo`, `paso`, `ancla`;
-  `cvdd_mision_resultado` → `journey`, `modo`, `resultado`, `duracion_s`. El evento de la misión **no sale sin un `resultado` válido** (`aprobada`, `no_cumple` o `no_es_lo_que_quiero`): journey y modo no bastan.
+  `cvdd_mision_resultado` → `journey`, `modo`, `resultado`, `duracion_s`. Lo que dice una tarjeta de novedad (la plantilla, el texto del equipo o cualquier cosa de los Cambios) tampoco sale: de una novedad solo se envía el `modo: novedad` del recorrido. El evento de la misión **no sale sin un `resultado` válido** (`aprobada`, `no_cumple` o `no_es_lo_que_quiero`): journey y modo no bastan.
 
 ```js
 posthog.capture('cvdd_journey_iniciado',   { journey: 'J-01', modo: 'ayuda' });
@@ -1214,7 +1235,8 @@ REQ: toda RN *Acordada* lleva misión o un motivo). Las *A confirmar* y
 - un journey cita una RN o un REQ que no existe en el contrato (o en `reglas.md`);
 - un journey cita una RN *A confirmar* o *Descartada*;
 - un `ancla` no aparece como `data-cvdd-id` en el código;
-- un texto supera el largo o usa jerga;
+- un texto supera el largo o usa jerga (también `novedades`, sección 5.1);
+- una clave de `novedades` no es un número de versión ni una fecha, o un texto no es un texto;
 - falta `comprobacion`;
 - el sello no coincide (journey vencido);
 - `datos_origen` es `ejemplo-aprobado` pero el Ejemplo de una RN citada termina en «(a confirmar)» (no lo
@@ -1222,7 +1244,7 @@ REQ: toda RN *Acordada* lleva misión o un motivo). Las *A confirmar* y
 
 Advierte, sin fallar, cuando una RN acordada con pantalla no tiene journey ni motivo (en modo `propia`,
 cualquier RN *Acordada* sin journey ni motivo, porque no hay REQ que diga cuáles tienen pantalla), cuando
-los datos son `propuesto-por-agente`, o cuando el contrato está en `borrador` («no ofrecer misiones al
+los datos son `propuesto-por-agente`, cuando un texto de `novedades` lleva `|`, `·`, un correo o un teléfono, o cuando el contrato está en `borrador` («no ofrecer misiones al
 cliente todavía», Anexo A.1; solo en modo `bcdd`).
 
 Todas las demás reglas valen igual en los dos modos.
@@ -1234,7 +1256,7 @@ Detalles de v0.1:
   la sección 5.1 (dos dígitos o más): `cvdd sellar J-1` es un uso incorrecto (2).
 - **Journeys.** Se leen `cvdd/journeys/<rol>/*.yaml` y `*.yml`; un enlace simbólico roto o en bucle en
   lugar de una carpeta de rol se saltea.
-- **Largo y jerga** (sección 9) se revisan en `titulo`, `dice` y `espera`. Una frase termina en `.`, `!`,
+- **Largo y jerga** (sección 9) se revisan en `titulo`, `dice`, `espera` y cada texto de `novedades`. Una frase termina en `.`, `!`,
   `?` o `…` seguido de espacio o del final: el punto de «$50.000» no corta. «estado» no se revisa porque
   su sentido técnico no se puede detectar.
 - **Anclas.** Se buscan en la carpeta `codigo` de `cvdd.yaml` (sección 4.1) como `data-cvdd-id="x"`,
