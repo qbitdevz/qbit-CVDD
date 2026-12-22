@@ -273,3 +273,17 @@ test('S5b: en línea, regla y ejemplo se reemplazan en el código y el comentari
     journey.replace(`{ regla: "${VIEJO}", ejemplo: "${sello(ej)}" }`, `{ regla: "${sello(REGLA_NUEVA)}", ejemplo: "${sello(ej2)}" }`),
   );
 });
+
+// --- Review R3-001 (cvdd-restantes): el escape '' de YAML no cierra un texto entre comillas simples ---
+test("R3-001: en comillas simples, '' es una comilla escapada y un « #» posterior sigue siendo texto", async () => {
+  const { inicioComentario } = await import('../skills/cvdd/scripts/lib/sellar.mjs');
+  const casos = [
+    ["regla: 'it''s #x'", "regla: 'it''s #x'".length],
+    ["regla: 'it''s #x'  # nota", "regla: 'it''s #x'  ".length],
+    ["regla: '''#'' no'  # c", "regla: '''#'' no'  ".length],
+    ["regla: 'a' # c", "regla: 'a' ".length],
+    ['regla: "a\\" #b"  # c', 'regla: "a\\" #b"  '.length],
+    ['# todo comentario', 0],
+  ];
+  for (const [linea, esperado] of casos) assert.equal(inicioComentario(linea), esperado, linea);
+});

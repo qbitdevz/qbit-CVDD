@@ -12,13 +12,15 @@ const sangria = (linea) => linea.length - linea.trimStart().length;
 
 // Dónde empieza el comentario YAML de una línea (`#` al principio o tras un espacio, fuera de comillas), o su largo.
 // Una comilla solo abre un texto al principio de un valor (tras `:`, `{`, `[`, `,`, `-` o `?`).
-function inicioComentario(linea) {
+export function inicioComentario(linea) {
   let comilla = null;
   let previo = '';
   for (let i = 0; i < linea.length; i++) {
     const c = linea[i];
     if (comilla) {
       if (comilla === '"' && c === '\\') i++;
+      // En comillas simples, `''` es una comilla escapada: el texto sigue abierto.
+      else if (comilla === "'" && c === "'" && linea[i + 1] === "'") i++;
       else if (c === comilla) comilla = null;
     } else if ((c === '"' || c === "'") && (previo === '' || ':{[,-?'.includes(previo))) {
       comilla = c;
