@@ -2,15 +2,19 @@
 // CVDD: lint y sello de journeys. Sin dependencias. Node 20+.
 //   cvdd lint [carpeta]
 //   cvdd sellar J-NN [carpeta]
-// `lint` sale con 1 si hay errores (las advertencias no cortan). `sellar` sale con 1 si no puede sellar.
+//   cvdd informe [carpeta] [--json]
+// `lint` sale con 1 si hay errores (las advertencias no cortan). `sellar` sale con 1 si no puede sellar. `informe`
+// (docs/cvdd.md §11.1: cobertura, vencidos, resultados de las misiones y fricción) solo lee; sale con 1 si no puede leer el
+// proyecto.
 // 2 = uso incorrecto. La carpeta por defecto es la actual (la que contiene cvdd/ y bcdd/).
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { RE_ID_JOURNEY } from './lib/journey.mjs';
+import { construirInforme, formatearInforme } from './lib/informe.mjs';
 import { formatear, lintProyecto } from './lib/lint.mjs';
 import { sellar } from './lib/sellar.mjs';
 
-const USO = 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n';
+const USO = 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n  cvdd informe [carpeta] [--json]\n';
 
 function usoIncorrecto(motivo) {
   process.stderr.write(`${motivo ? `${motivo}\n` : ''}${USO}`);
@@ -42,6 +46,13 @@ if (cmd === '-h' || cmd === '--help') {
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);
   process.exitCode = r.codigo;
+} else if (cmd === 'informe') {
+  const json = args.includes('--json');
+  const resto = args.filter((a) => a !== '--json');
+  if (resto.length > 1 || resto[0]?.startsWith('-')) usoIncorrecto();
+  const informe = construirInforme(carpeta(resto[0]));
+  process.stdout.write(json ? `${JSON.stringify(informe, null, 2)}\n` : formatearInforme(informe));
+  process.exitCode = informe.proyecto ? 0 : 1;
 } else if (cmd === undefined) {
   usoIncorrecto();
 } else {
