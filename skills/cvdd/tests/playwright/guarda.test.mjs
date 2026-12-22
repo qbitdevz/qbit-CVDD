@@ -59,7 +59,7 @@ test('S6: adaptador de la demo con «http:/» hacia producción no hace ninguna 
   await new Promise((ok) => servidor.listen(0, '127.0.0.1', ok));
   const prod = `http://127.0.0.1:${servidor.address().port}`;
   try {
-    const ruta = join(AQUI, '../../../../ejemplos/distribuidora-norte/app/siembra.mjs');
+    const ruta = join(AQUI, '../../../../ejemplos/distribuidora-norte/cvdd/siembra.mjs');
     await assert.rejects(
       (async () => (await cargarAdaptador({ ruta, entorno: prod.replace('://', ':/'), produccion: prod, env: SIN_ENV })).crear({ id: 'J-01', datos: {} }))(),
       ProduccionError,

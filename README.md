@@ -2,9 +2,12 @@
 
 **Acceptance tests that cite the business contract, and notice when a rule changes.**
 
-CVDD is the post-build half of [BCDD](https://github.com/qbitdevz/qbit-BCDD). BCDD keeps the business
-contract: the rules (RN) and requirements (REQ) the client agreed to. CVDD turns those rules into
-**journeys**: short walkthroughs of one role through the app, each one citing the RN and REQ it proves.
+CVDD is the post-build half of [BCDD](https://github.com/qbitdevz/qbit-BCDD), and it also works **alone**.
+With BCDD, the business contract keeps the rules (RN) and requirements (REQ) the client agreed to. Without
+it, the rules live in `cvdd/reglas.md`, a table in the same format. Either way CVDD turns those rules into
+**journeys**: short walkthroughs of one role through the app, each one citing the RN (and, with BCDD, the
+REQ) it proves. `cvdd.yaml` declares which source rules: `fuente: { tipo: bcdd, … }` or
+`fuente: { tipo: propia, … }`; nothing is auto-detected.
 
 - 📜 **Cites the contract.** A journey can only cite rules that exist and are agreed.
 - 🔏 **Seals each rule.** A journey stores a seal of the rule text. If the rule changes in the contract,
@@ -33,15 +36,27 @@ There is no installer in v0.1.
 
 ## Use
 
-In your project, next to the BCDD contract:
+CVDD writes only inside `cvdd/`, plus the `data-cvdd-id` anchors in your interface code. In your project:
 
 ```
-bcdd/contrato.md
-cvdd/cvdd.yaml                 # contract path, roles, code folder, sin_mision, produccion
+bcdd/contrato.md               # with BCDD: the contract CVDD reads (never writes)
+cvdd/cvdd.yaml                 # fuente, roles, code folder, sin_mision, produccion
+cvdd/reglas.md                 # alone (tipo: propia): the rules, same table as BCDD section 3
 cvdd/journeys/<rol>/J-NN.yaml  # one journey per file
+cvdd/siembra.mjs               # seeding adapter (recommended location)
+cvdd/playwright.config.mjs     # Playwright config (recommended location)
 ```
 
-Mark the screen elements a journey uses with `data-cvdd-id="<ancla>"`.
+```yaml
+fuente: { tipo: bcdd, contrato: bcdd/contrato.md }   # with BCDD
+fuente: { tipo: propia, reglas: cvdd/reglas.md }     # alone
+```
+
+Mark the screen elements a journey uses with `data-cvdd-id="<ancla>"`. `test-results/` and
+`playwright-report/` are Playwright output: keep them out of git.
+
+Moving from alone to BCDD keeps the rule IDs and the seals: BCDD Adopt reads `cvdd/reglas.md` as its
+source (see [`docs/cvdd.md`](docs/cvdd.md) §4.2).
 
 ### Lint
 
@@ -49,10 +64,11 @@ Mark the screen elements a journey uses with `data-cvdd-id="<ancla>"`.
 node skills/cvdd/scripts/cvdd.mjs lint [project folder]
 ```
 
-Exits with code 1 when a journey cites a missing, unconfirmed or discarded rule, an anchor is not in
-the code, a text is too long or uses jargon, `comprobacion` is missing, or a seal no longer matches.
-It warns, without failing, when an agreed rule with a screen has no journey nor reason, when data was
-proposed by the agent, and when the contract is still a draft. Exit code 2 means wrong usage.
+Exits with code 1 when `fuente` is missing or invalid, a journey cites a missing, unconfirmed or discarded
+rule (or, alone, any REQ), an anchor is not in the code, a text is too long or uses jargon,
+`comprobacion` is missing, or a seal no longer matches. It warns, without failing, when an agreed rule
+(with a screen, when using BCDD) has no journey nor reason, when data was proposed by the agent, and
+(with BCDD) when the contract is still a draft. Exit code 2 means wrong usage.
 
 ### Seal
 
@@ -64,7 +80,8 @@ A person runs this after reviewing an expired journey against the new rule. The 
 
 ### Playwright
 
-Use `ejemplos/distribuidora-norte/playwright.config.mjs` as the template: it points `testDir` at
+Use `ejemplos/distribuidora-norte/cvdd/playwright.config.mjs` as the template (run it with
+`npx playwright test -c cvdd/playwright.config.mjs`): it points `testDir` at
 `skills/cvdd/scripts/playwright/` and starts your app with `webServer`.
 
 | Variable | Meaning |
@@ -80,13 +97,16 @@ production setting that is not a valid URL or hostname is an error. It applies e
 
 ## Example
 
-`ejemplos/distribuidora-norte/` holds the Annex A example: a BCDD contract, journey J-01 «Un pedido que
-supera el crédito espera al encargado» and a small static demo app.
+`ejemplos/distribuidora-norte/` holds the Annex A example (`fuente: { tipo: bcdd }`): a BCDD contract,
+journey J-01 «Un pedido que supera el crédito espera al encargado» and a small static demo app.
+`ejemplos/solo-reglas/` is the minimal standalone one (`fuente: { tipo: propia }`): `cvdd/reglas.md`, one
+journey citing only an RN, and a static page with its anchors.
 
 ```sh
 npm install
 npm test              # unit and CLI tests
 npm run lint:ejemplo  # 0 errors, 5 expected warnings (draft contract, agent-proposed data, RN without journey)
+npm run lint:solo     # standalone example: 0 errors, 0 warnings
 npm run test:e2e      # J-01 in Playwright against the demo app
 ```
 
@@ -96,9 +116,10 @@ npm run test:e2e      # J-01 in Playwright against the demo app
 docs/cvdd.md                    specification
 skills/cvdd/SKILL.md            agent skill
 skills/cvdd/scripts/cvdd.mjs    CLI (lint, sellar)
-skills/cvdd/scripts/lib/        contract, journey, YAML, seal and lint
+skills/cvdd/scripts/lib/        rules source (contract or reglas.md), journey, YAML, seal and lint
 skills/cvdd/scripts/playwright/ Playwright runner and seeding guard
-ejemplos/distribuidora-norte/   example contract, journeys and demo app
+ejemplos/distribuidora-norte/   example with BCDD: contract, journeys, demo app, seeding and Playwright config in cvdd/
+ejemplos/solo-reglas/           example without BCDD: cvdd/reglas.md, one journey, static page
 test/, skills/cvdd/tests/       tests
 ```
 

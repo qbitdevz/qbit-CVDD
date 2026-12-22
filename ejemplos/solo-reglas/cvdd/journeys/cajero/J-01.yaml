@@ -1,0 +1,26 @@
+cvdd: 1
+id: J-01
+titulo: "Una compra grande lleva descuento"
+rol: cajero
+contrato:
+  version: 1
+  rn: [RN-01]                        # sin req: en el modo propio no hay requisitos
+sello:
+  RN-01: { regla: "sha256:a1e94c2e2c0a", ejemplo: "sha256:0090de9201ab" }
+datos_origen: ejemplo-aprobado
+datos:
+  compra: { total: 12000 }
+pasos:
+  - ancla: in-total
+    dice: "Cargá una compra de $12.000."
+    evento: cambio
+    valor: "12000"
+  - ancla: btn-cobrar
+    dice: "Tocá «Cobrar» para cerrar la compra."
+    evento: click
+espera: "Se cobran $10.800: el descuento del 10% ya está aplicado."
+comprobacion:
+  - ancla: total-a-cobrar
+    contiene: "$10.800"
+  - ancla: descuento-aplicado
+    contiene: "10%"

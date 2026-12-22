@@ -7,7 +7,7 @@ import {
   ProduccionError, verificarNoProduccion, envolverAdaptador, cargarAdaptador, urlsProduccion,
 } from '../../scripts/playwright/siembra.mjs';
 import { crearServidor } from '../../../../ejemplos/distribuidora-norte/app/server.mjs';
-import { crearAdaptador } from '../../../../ejemplos/distribuidora-norte/app/siembra.mjs';
+import { crearAdaptador } from '../../../../ejemplos/distribuidora-norte/cvdd/siembra.mjs';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
 const SIN_ENV = {};

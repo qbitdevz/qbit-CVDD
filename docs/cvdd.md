@@ -4,15 +4,16 @@ documento: Especificación CVDD (Client Validation Driven Development)
 version: 0.1
 estado: borrador
 actualizado: 2026-12-22
-depende_de: BCDD 0.5 (en implementación; formato final de columnas pendiente)
+depende_de: BCDD 0.5 (opcional: CVDD también se usa sola, con sus propias reglas en cvdd/reglas.md)
 reemplaza: "Especificación Técnica_ Metodología IVU … Gentle-AI.docx" (v1.2.1), que queda como idea original
 ---
 
 # CVDD — Client Validation Driven Development
 
 > **En una frase:** CVDD es la mitad "después de construir" de BCDD. Toma las reglas y requisitos
-> acordados en `bcdd/contrato.md` y los convierte en recorridos ejecutables que sirven, a la vez, de
-> test automático, de misión de validación para el cliente y de ayuda dentro de la aplicación.
+> acordados en `bcdd/contrato.md` (o, si el proyecto no usa BCDD, las reglas que lleva en
+> `cvdd/reglas.md`) y los convierte en recorridos ejecutables que sirven, a la vez, de test automático,
+> de misión de validación para el cliente y de ayuda dentro de la aplicación.
 
 ## 0. Cómo leer este documento
 
@@ -65,19 +66,21 @@ El documento original confundía las siglas. En este ecosistema:
 
 | Sigla | Significa | Relación con CVDD |
 |---|---|---|
-| **BCDD** | Business Contract Driven Development (`qbitdevz/bcdd`) | Fuente única de reglas y requisitos. CVDD la lee y nunca la escribe. |
+| **BCDD** | Business Contract Driven Development (`qbitdevz/bcdd`) | Fuente de reglas y requisitos cuando el proyecto la usa (`fuente: { tipo: bcdd }`). CVDD la lee y nunca la escribe. |
 | **ODD** | Organic Driven Development, el flujo de trabajo del orquestador Gentle | Un bug detectado por una misión entra a ODD como tarea con un test en rojo. |
 | **RDD** | Receipt-Driven Development, la revisión nativa de Gentle AI | Sin relación directa. Los cambios de CVDD se revisan como cualquier otro código. |
 | **TDD** | Test-Driven Development | Los ejemplos de las reglas BCDD alimentan los casos de prueba. |
 
 ### 3.2 Reglas de convivencia
 
-1. **CVDD nunca escribe `bcdd/contrato.md`.** Escribe solo dentro de `/cvdd`. Los cambios de alcance
-   entran por BCDD, como dice la sección 7 del contrato.
+1. **CVDD nunca escribe `bcdd/contrato.md`.** Escribe solo dentro de `cvdd/` y en las anclas
+   `data-cvdd-id` de la interfaz (sección 4). Los cambios de alcance entran por BCDD, como dice la
+   sección 7 del contrato.
 2. **Las personas aprueban.** Ni CVDD ni el agente marcan un requisito como *Entregado* ni una regla
    como *Acordada*. CVDD produce evidencia; una persona decide con BCDD.
-3. **CVDD es opcional.** Un proyecto puede usar BCDD sin CVDD. Un proyecto sin contrato BCDD no puede
-   usar CVDD (primero pasa por el modo Adoptar de BCDD).
+3. **CVDD es opcional, y BCDD también.** Un proyecto puede usar BCDD sin CVDD, y CVDD sin BCDD: en ese
+   caso las reglas viven en `cvdd/reglas.md` y la migración a BCDD conserva los ID (sección 4.2). Qué
+   fuente rige se declara en `cvdd.yaml` (`fuente`); nunca se detecta sola.
 4. **CVDD no se carga siempre.** Es una skill a demanda: se activa cuando una tarea cierra un flujo de
    negocio visible para el cliente, o cuando se pide preparar misiones, tours o informes.
 
@@ -108,11 +111,17 @@ flowchart LR
     F -.->|BCDD Actualizar| C
 ```
 
+El diagrama es el flujo con BCDD. Con `fuente: { tipo: propia }` el bloque BCDD se reemplaza por
+`cvdd/reglas.md`: las mismas reglas, sin REQ ni Recorrido (sección 4.2).
+
 ## 4. Estructura de carpetas
 
 ```
 cvdd/
 ├── cvdd.yaml                    configuración del proyecto (sección 4.1)
+├── reglas.md                    las reglas, solo en modo propia (sección 4.2)
+├── siembra.mjs                  adaptador de siembra del proyecto (sección 7.2)
+├── playwright.config.mjs        configuración de Playwright que usa el runner (sección 7)
 ├── journeys/
 │   └── <rol>/<journey>.yaml    un archivo por journey (sección 5)
 ├── aceptaciones/
@@ -126,36 +135,152 @@ cvdd/
 `aceptaciones/` y `feedback/` se versionan en git. Nunca se editan a mano después de creados: una
 corrección es un archivo nuevo que referencia al anterior.
 
+**Una sola carpeta.** CVDD escribe únicamente dentro de `cvdd/`, más los atributos `data-cvdd-id` del
+código de la interfaz. Nunca toca `bcdd/`, `odd/`, `AGENTS.md`, `CLAUDE.md` ni la configuración de otras
+herramientas. Por eso el adaptador de siembra y la configuración de Playwright se recomiendan en
+`cvdd/siembra.mjs` y `cvdd/playwright.config.mjs` (`siembra` de `cvdd.yaml` sigue siendo configurable).
+Lo que genera Playwright al correr (`test-results/`, `playwright-report/`) es salida: se ignora en git y
+no se versiona.
+
 ### 4.1 `cvdd.yaml`
 
 ```yaml
 cvdd: 1
-contrato: bcdd/contrato.md        # ruta al contrato BCDD que rige
+fuente: { tipo: bcdd, contrato: bcdd/contrato.md }   # de dónde salen las reglas (sección 4.2)
 roles: [vendedor, encargado, administracion]
 idioma: es
 codigo: app                         # dónde buscar los data-cvdd-id (por defecto, todo el proyecto)
 sin_mision:                         # RN acordadas que no llevan journey, con su motivo
   RN-01: "El límite lo fija Administración y J-01 lo usa como dato."
 entorno_mision: https://staging.example.com
-siembra: scripts/cvdd-siembra.mjs   # adaptador del proyecto (sección 7.2)
+siembra: cvdd/siembra.mjs          # adaptador del proyecto (sección 7.2)
 produccion: https://app.example.com # URL(s) de producción: la siembra se niega a correr ahí (7.2)
 telemetria:
   proveedor: posthog               # o "ninguno"
   consentimiento: requerido
 ```
 
+- `fuente` dice de dónde salen las reglas y es obligatoria. Tiene dos formas, y solo una a la vez:
+  `fuente: { tipo: bcdd, contrato: bcdd/contrato.md }` (el modo con BCDD) o
+  `fuente: { tipo: propia, reglas: cvdd/reglas.md }` (el modo aislado). También se acepta en bloque
+  (`tipo:` y la ruta en líneas aparte). Si falta, si tiene el `tipo` equivocado, si falta la ruta que
+  corresponde al tipo, si están `contrato` y `reglas` juntos o si no se puede leer el archivo, `cvdd lint`
+  da error: nada se detecta "por magia". La clave `contrato:` suelta de las primeras versiones ya no
+  existe; el lint pide moverla dentro de `fuente`. Ver la sección 4.2.
 - `codigo` es una carpeta, o una lista de carpetas, relativas a la raíz del proyecto. El lint busca ahí
   los `data-cvdd-id` (sección 11.3). Sin `codigo` busca en todo el proyecto, menos `cvdd/`, `bcdd/` y
   `node_modules/`. Si una carpeta indicada no existe, el lint falla: no puede comprobar las anclas.
 - `sin_mision` es un mapa `RN-NN: motivo`. Cada entrada declara que esa regla no lleva journey y por qué
   (una regla que solo se ve en un proceso nocturno, o un dato que fija otro rol). Es el "motivo" que
   pide la sección 11.3, y es el bloque que lee `scripts/cobertura.mjs` de BCDD. Un motivo vacío no vale.
+  Igual en los dos modos.
 - `produccion` es una URL o una lista de URLs de producción. También se puede pasar con la variable
   `CVDD_URL_PRODUCCION` (separadas por coma o espacio). Ver la sección 7.2.
 
+### 4.2 Fuente de reglas
+
+CVDD se usa **con BCDD** o **sola**. Lo declara `fuente` en `cvdd.yaml` (sección 4.1):
+
+| Modo | `fuente` | Dónde están las reglas | Requisitos (REQ) |
+|---|---|---|---|
+| `bcdd` | `{ tipo: bcdd, contrato: bcdd/contrato.md }` | Sección 3 del contrato BCDD | Sí: los del contrato |
+| `propia` | `{ tipo: propia, reglas: cvdd/reglas.md }` | `cvdd/reglas.md`, en la misma carpeta de CVDD | No existen |
+
+**Qué no cambia entre modos.** El bloque `contrato:` del journey tiene el mismo nombre y la misma forma
+(`version`, `rn` y, en modo `bcdd`, `req`; sección 5). El sello es el mismo algoritmo (sección 6): si el
+texto de una regla no cambia, cambiar de modo no vence ninguna misión. Las mismas reglas de lint
+(sección 11.3) valen en los dos modos, y `cvdd sellar` y el runner de Playwright andan igual.
+
+**Qué cambia.**
+
+- `contrato.req` es obligatorio en modo `bcdd` y **opcional** en modo `propia`; en modo `propia`,
+  citar un REQ es un error (no hay requisitos).
+- El aviso de contrato en `borrador` es solo del modo `bcdd`: `reglas.md` no tiene estado de contrato.
+- Con BCDD, el lint avisa de las RN acordadas **con pantalla** (en un REQ activo) sin journey ni motivo.
+  En modo `propia` no hay REQ que diga cuáles tienen pantalla, así que avisa de **toda** RN *Acordada*
+  sin journey ni motivo en `sin_mision`.
+
+#### Formato de `cvdd/reglas.md`
+
+Usa el **mismo formato que la sección 3 de BCDD 0.5**: la tabla `| ID | Regla | Ejemplo | Estado | Fuente |`,
+IDs `RN-NN` y estados *Acordada*, *A confirmar* y *Descartada*. Se lee con las mismas reglas que el contrato:
+la columna *Ejemplo* es opcional («—» si no hay), un ejemplo que termina en «(a confirmar)» no está
+aprobado, y las columnas se buscan por nombre, no por posición. Lleva su propio encabezado con la marca
+`cvdd-reglas: 1` y una `version` entera (1 o más), la que citan los journeys en `contrato.version`, y una
+sección `## Cambios`.
+
+```markdown
+---
+cvdd-reglas: 1
+version: 1
+---
+
+## Reglas del negocio
+
+| ID | Regla | Ejemplo | Estado | Fuente |
+|---|---|---|---|---|
+| RN-01 | Una compra de $10.000 o más lleva un 10% de descuento. | Compra de $12.000 → se cobran $10.800. | Acordada | Rosa (dueña) · 2026-12-10 |
+| RN-02 | El descuento no se suma a otra promoción. | — | Acordada | Rosa (dueña) · 2026-12-10 |
+| RN-03 | Los productos de limpieza no tienen descuento. | — | A confirmar | Mario (cajero) · 2026-12-10 |
+
+## Cambios
+
+- 2026-12-10 · alta de RN-01, RN-02 y RN-03 · RN-03 queda «A confirmar» · confirmó Rosa
+```
+
+`cvdd lint` da error si falta la marca `cvdd-reglas: 1`, si falta la `version` o no es un entero de 1 o
+más, si una regla tiene un estado que no es uno de los tres, o si falta la sección `Cambios` (su forma
+se lee con tolerancia: lista, tabla o texto). `reglas.md` no lleva estado de contrato ni sección de
+requisitos. El ejemplo completo está en `ejemplos/solo-reglas/`.
+
+#### Quién escribe qué
+
+| | Modo `bcdd` | Modo `propia` |
+|---|---|---|
+| Reglas | BCDD, en `bcdd/contrato.md`. CVDD no lo escribe. | El agente **propone** en `cvdd/reglas.md` (estado *A confirmar*) y una persona la pasa a *Acordada*. |
+| Cada cambio de una regla | BCDD lo registra en la sección Cambios del contrato | Una línea en la sección `## Cambios` del mismo `reglas.md`: «El agente propone y una persona confirma, y cada cambio deja una línea.» |
+| Journeys, sellos, anclas | CVDD (`cvdd/`) y las anclas `data-cvdd-id` | Igual |
+| Estado de un requisito | Una persona, en BCDD (*Entregado*) | No hay requisitos |
+
+En los dos modos el agente nunca marca una regla como *Acordada* ni sella un journey solo (sección 3.2).
+
+#### Evidencia en modo propia
+
+Sin REQ no hay nada que pasar a *Entregado*, así que la evidencia de una misión aprobada
+(`cvdd/aceptaciones/<fecha>-<journey>.json`, sección 8.2) es el registro. Su bloque `contrato` apunta a
+`cvdd/reglas.md` y no lleva `req`. Para saber si una regla ya fue validada por el cliente, se busca en
+`cvdd/aceptaciones/`. Se versiona en git como siempre.
+
+#### Migrar a BCDD
+
+Un proyecto que empezó solo puede sumar BCDD sin perder nada:
+
+1. Se corre **BCDD Adoptar**, que va a leer `cvdd/reglas.md` como fuente: la sección 3 del contrato nace
+   con las mismas RN, con el mismo ID, texto y ejemplo, así que el sello no cambia. **[BCDD 0.5]** Los
+   estados se pasan así, porque en modo propio una regla la acordó el equipo y no el cliente:
+
+   | En `cvdd/reglas.md` | En el contrato BCDD |
+   |---|---|
+   | *Acordada*, con una misión aprobada por el cliente en `cvdd/aceptaciones/` | *Acordada*, citando esa evidencia |
+   | *Acordada*, sin misión aprobada | *Vigente* o *A confirmar*, según declare una persona |
+   | *A confirmar* | *A confirmar* |
+   | *Descartada* | *Descartada*, y pasa a Fuera de alcance |
+
+   BCDD nunca genera ni edita `cvdd/reglas.md`.
+2. Se cambia `cvdd.yaml` a `fuente: { tipo: bcdd, contrato: bcdd/contrato.md }`.
+3. Se agrega `contrato.req` a cada journey (en modo `bcdd` es obligatorio) con el REQ del contrato.
+4. `cvdd lint`: si el texto de las reglas no cambió, ningún sello vence. Si BCDD cambió solo la
+   redacción, la normalización del sello (sección 6.1) lo absorbe; si cambió el contenido, vence, como
+   siempre.
+
+`cvdd/reglas.md` deja de ser la fuente; se puede conservar como historia o quitar. Mientras esté en
+`fuente: { tipo: bcdd }` CVDD lo ignora, y BCDD, ante `tipo: propia`, avisa que su contrato no rige los
+journeys y deja la cobertura a `cvdd lint`.
+
 ## 5. Formato de journey
 
-Un journey es un recorrido de un rol que comprueba una o más reglas de un requisito.
+Un journey es un recorrido de un rol que comprueba una o más reglas de un requisito (en modo `propia`,
+una o más reglas, sin requisito).
 
 ### 5.1 Campos
 
@@ -165,7 +290,7 @@ Un journey es un recorrido de un rol que comprueba una o más reglas de un requi
 | `titulo` | Sí | Qué logra la persona, en lenguaje simple. |
 | `rol` | Sí | Uno de los roles de `cvdd.yaml`. |
 | `contrato.version` | Sí | Versión del contrato con la que se escribió el journey. |
-| `contrato.req` | Sí | El REQ que este journey comprueba. |
+| `contrato.req` | Sí en modo `bcdd`; opcional en modo `propia` | El REQ que este journey comprueba. En modo `propia` no hay requisitos: citar uno es un error. |
 | `contrato.rn` | Sí | Lista de RN que el journey hace actuar. |
 | `ruta` | No | Ruta donde empieza el recorrido, relativa al sitio (por ejemplo `/pedidos`). Es una ruta de este sitio, nunca una dirección: empieza con una sola `/` (no `//` ni `/\`), sin `\` ni caracteres de control; por defecto, `/`. `cvdd lint` y el runner la rechazan si no. |
 | `sello` | Sí | Hash normalizado del texto de cada RN citada (y de su Ejemplo, si se usa). Ver sección 6. |
@@ -176,6 +301,15 @@ Un journey es un recorrido de un rol que comprueba una o más reglas de un requi
 | `comprobacion` | Sí | Cómo se verifica el resultado de forma automática (sección 5.3). |
 | `limites` | No | Tiempo y errores tolerados antes de marcar fricción (sección 10). |
 | `modos` | No | En qué modos se usa: `test`, `mision`, `ayuda`. Por defecto, los tres. |
+
+El bloque `contrato:` se llama y se escribe igual en los dos modos (sección 4.2); BCDD lo lee tal cual en
+`scripts/cobertura.mjs`. En modo `propia` es solo `version` y `rn`:
+
+```yaml
+contrato:
+  version: 1
+  rn: [RN-01]
+```
 
 ### 5.2 Pasos
 
@@ -232,6 +366,9 @@ Cada journey guarda un sello de las reglas que cita. Si el texto de una regla ca
 
 Así, corregir espacios, mayúsculas o tildes no vence misiones. Cambiar una palabra o un número sí.
 
+Es el mismo algoritmo con las reglas de un contrato BCDD y con las de `cvdd/reglas.md`: el mismo texto
+da el mismo sello, de modo que cambiar de modo (sección 4.2) no vence ninguna misión.
+
 ```yaml
 sello:
   RN-02: { regla: "sha256:0d21927f8dce" }
@@ -262,6 +399,11 @@ Un mismo journey se ejecuta de tres maneras:
 | `mision` | El cliente, guiado | Staging | Que una persona compruebe la regla y deje evidencia |
 | `ayuda` | El usuario final | Producción | Aprender la pantalla; sin comprobación ni evidencia |
 
+La configuración de Playwright del proyecto se recomienda en `cvdd/playwright.config.mjs` (se corre con
+`npx playwright test -c cvdd/playwright.config.mjs`): apunta `testDir` a `scripts/playwright/` de la
+skill y arranca la aplicación con `webServer`, y deja la carpeta de la raíz del proyecto en `CVDD_RAIZ`.
+La salida de Playwright (`test-results/`, `playwright-report/`) no se versiona.
+
 ### 7.1 Regla de publicación
 
 Una misión solo se ofrece al cliente si su journey pasó en modo `test` sobre el mismo build. El
@@ -274,8 +416,8 @@ red: con datos simulados se valida la simulación, no el sistema.
 
 Para no ensuciar staging, cada misión usa un **tenant efímero**:
 
-1. Antes de empezar, el adaptador de siembra del proyecto (`siembra` en `cvdd.yaml`) crea un espacio
-   aislado con los `datos` del journey y devuelve cómo entrar a él.
+1. Antes de empezar, el adaptador de siembra del proyecto (`siembra` en `cvdd.yaml`, recomendado en
+   `cvdd/siembra.mjs`) crea un espacio aislado con los `datos` del journey y devuelve cómo entrar a él.
 2. La persona hace la misión en ese espacio.
 3. Al terminar, el adaptador lo descarta.
 
@@ -357,6 +499,8 @@ comprobación no es concluyente; si la comprobación falla, el resultado es "no 
 }
 ```
 
+En modo `propia` el bloque `contrato` apunta a `cvdd/reglas.md` y no lleva `req` (sección 4.2).
+
 **[BCDD 0.5]** Al pasar un REQ a *Entregado*, BCDD registra por requisito: quién · fecha · medio,
 por ejemplo `misión CVDD J-01 · cvdd/aceptaciones/2026-04-02-J-01.json`. No se usa `aprobado_cliente`,
 que aprueba la versión entera del contrato.
@@ -436,7 +580,8 @@ instalador de un comando.
 
 ### 11.2 Qué RN llevan misión
 
-Solo las RN en estado *Acordada* o *Vigente*, asociadas a un REQ con pantalla. Las *A confirmar* y
+Solo las RN en estado *Acordada* o *Vigente*, asociadas a un REQ con pantalla (en modo `propia` no hay
+REQ: toda RN *Acordada* lleva misión o un motivo). Las *A confirmar* y
 *Descartada* nunca llevan misión, igual que BCDD prohíbe construirlas. Una RN puede declarar
 "sin misión" con un motivo (por ejemplo, una regla que solo se ve en un proceso nocturno) en el bloque
 `sin_mision` de `cvdd.yaml` (sección 4.1).
@@ -445,7 +590,11 @@ Solo las RN en estado *Acordada* o *Vigente*, asociadas a un REQ con pantalla. L
 
 `cvdd lint` falla (código 1) cuando:
 
-- un journey cita una RN o un REQ que no existe en el contrato;
+- `cvdd.yaml` no tiene una `fuente` válida (sección 4.1), o no se puede leer el contrato o `reglas.md`;
+- en modo `propia`, `reglas.md` no tiene `cvdd-reglas: 1`, una `version` entera de 1 o más, estados
+  válidos (*Acordada*, *A confirmar*, *Descartada*) o la sección `Cambios` (sección 4.2);
+- en modo `propia`, un journey cita un REQ (no hay requisitos);
+- un journey cita una RN o un REQ que no existe en el contrato (o en `reglas.md`);
 - un journey cita una RN *A confirmar* o *Descartada*;
 - un `ancla` no aparece como `data-cvdd-id` en el código;
 - un texto supera el largo o usa jerga;
@@ -454,9 +603,12 @@ Solo las RN en estado *Acordada* o *Vigente*, asociadas a un REQ con pantalla. L
 - `datos_origen` es `ejemplo-aprobado` pero el Ejemplo de una RN citada termina en «(a confirmar)» (no lo
   aprobó el cliente) o ninguna RN citada tiene Ejemplo.
 
-Advierte, sin fallar, cuando una RN acordada con pantalla no tiene journey ni motivo, cuando los datos
-son `propuesto-por-agente`, o cuando el contrato está en `borrador` («no ofrecer misiones al cliente
-todavía», Anexo A.1).
+Advierte, sin fallar, cuando una RN acordada con pantalla no tiene journey ni motivo (en modo `propia`,
+cualquier RN *Acordada* sin journey ni motivo, porque no hay REQ que diga cuáles tienen pantalla), cuando
+los datos son `propuesto-por-agente`, o cuando el contrato está en `borrador` («no ofrecer misiones al
+cliente todavía», Anexo A.1; solo en modo `bcdd`).
+
+Todas las demás reglas valen igual en los dos modos.
 
 Detalles de v0.1:
 
@@ -469,7 +621,7 @@ Detalles de v0.1:
   con comillas simples, `data-cvdd-id={"x"}` (JSX) o `'data-cvdd-id': 'x'`. Una clase CSS o un `id` no
   cuentan. Los ID armados en tiempo de ejecución no se detectan.
 - **Con pantalla** significa que la RN figura en la columna *Reglas* de un REQ *Acordado*, *Vigente* o
-  *Entregado*.
+  *Entregado* (solo modo `bcdd`).
 - **Sello.** El journey vence si cambió el sello de la regla, o el del ejemplo cuando el journey guarda
   `ejemplo`. `cvdd sellar J-NN` solo reescribe esos valores `sha256:` dentro de `sello:`; si no hay
   cambios, no toca el archivo.

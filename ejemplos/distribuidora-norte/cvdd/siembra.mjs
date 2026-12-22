@@ -1,4 +1,4 @@
-// Seeding adapter of the Distribuidora Norte demo (docs/cvdd.md §7.2).
+// Seeding adapter of the Distribuidora Norte demo (docs/cvdd.md §7.2). Lives in cvdd/ (one folder: CVDD writes only there).
 // Interface: crearAdaptador({ entorno, produccion }) → { crear(journey) → { acceso, id }, descartar(id) }.
 //   crear      creates an ephemeral tenant in the demo server with the journey's `datos` and
 //              returns how to enter it (`acceso`: absolute URL ?tenant=<id>) and its `id`.

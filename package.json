@@ -13,8 +13,9 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs \"skills/cvdd/tests/playwright/*.test.mjs\"",
-    "test:e2e": "playwright test -c ejemplos/distribuidora-norte/playwright.config.mjs",
-    "lint:ejemplo": "node skills/cvdd/scripts/cvdd.mjs lint ejemplos/distribuidora-norte"
+    "test:e2e": "playwright test -c ejemplos/distribuidora-norte/cvdd/playwright.config.mjs",
+    "lint:ejemplo": "node skills/cvdd/scripts/cvdd.mjs lint ejemplos/distribuidora-norte",
+    "lint:solo": "node skills/cvdd/scripts/cvdd.mjs lint ejemplos/solo-reglas"
   },
   "peerDependencies": {
     "@playwright/test": ">=1.40"

@@ -1,7 +1,8 @@
 cvdd: 1
-contrato: bcdd/contrato.md        # ruta al contrato BCDD que rige
+fuente: { tipo: bcdd, contrato: bcdd/contrato.md }   # de dónde salen las reglas: el contrato BCDD
 roles: [vendedor, encargado, administracion]
 idioma: es
 codigo: app                       # carpeta(s) donde se buscan los data-cvdd-id (por defecto, todo el proyecto)
+siembra: cvdd/siembra.mjs          # adaptador de datos de prueba (docs/cvdd.md §7.2)
 sin_mision:                       # reglas acordadas que no llevan misión propia, con su motivo
   RN-01: "El límite lo fija Administración y J-01 lo usa como dato; no tiene misión propia."

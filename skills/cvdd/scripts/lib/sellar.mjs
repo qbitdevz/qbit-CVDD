@@ -1,9 +1,8 @@
 // `cvdd sellar J-NN` (docs/cvdd.md §6.2): una persona confirma que el cambio de una regla
 // fue de redacción; el sello del journey se actualiza sin tocar nada más del archivo.
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { parseContrato, ContratoError } from './contrato.mjs';
-import { cargarConfig, cargarJourneys, RUTA_CONFIG } from './journey.mjs';
+import { writeFileSync } from 'node:fs';
+import { cargarFuente } from './fuente.mjs';
+import { cargarConfig, cargarJourneys } from './journey.mjs';
 import { sellosDeRN } from './sello.mjs';
 
 const esMapa = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -49,14 +48,9 @@ export function sellar(raiz, id) {
   const { config, problemas } = cargarConfig(raiz);
   if (!config) return falla(problemas.map((p) => `${p.archivo}: ${p.mensaje}`).join('\n'));
 
-  let contrato;
-  try {
-    contrato = parseContrato(readFileSync(join(raiz, config.contrato), 'utf8'));
-  } catch (e) {
-    if (e instanceof ContratoError) return falla(`${config.contrato}: ${e.message}.`);
-    if (e?.code === 'ENOENT' || e?.code === 'EACCES' || e?.code === 'EISDIR') return falla(`${RUTA_CONFIG}: no pude leer el contrato ${config.contrato}.`);
-    throw e;
-  }
+  const cargada = cargarFuente(raiz, config);
+  if (cargada.problema) return falla(`${cargada.problema.archivo}: ${cargada.problema.mensaje}.`);
+  const { fuente } = cargada;
 
   const entrada = cargarJourneys(raiz, config).find((e) => e.journey?.id === id);
   if (!entrada) return falla(`No encontré el journey ${id} en cvdd/journeys/.`);
@@ -66,14 +60,14 @@ export function sellar(raiz, id) {
 
   const cambios = [];
   for (const rn of rns) {
-    const r = contrato.rn.find((x) => x.id === rn);
-    if (!r) return falla(`${id} cita ${rn}, que no existe en el contrato: no puedo sellarlo.`);
+    const r = fuente.reglas.get(rn);
+    if (!r) return falla(`${id} cita ${rn}, que no existe en ${fuente.en}: no puedo sellarlo.`);
     const tenia = esMapa(j.sello) ? j.sello[rn] : undefined;
     if (!esMapa(tenia) || typeof tenia.regla !== 'string') return falla(`${id} no tiene sello de ${rn}: no puedo actualizarlo.`);
     const ahora = sellosDeRN(r);
     if (tenia.regla !== ahora.regla) cambios.push({ rn, campo: 'regla', de: tenia.regla, a: ahora.regla });
     if (tenia.ejemplo !== undefined) {
-      if (ahora.ejemplo === undefined) return falla(`${id}: ${rn} ya no tiene ejemplo en el contrato; sacá «ejemplo» del sello a mano.`);
+      if (ahora.ejemplo === undefined) return falla(`${id}: ${rn} ya no tiene ejemplo en ${fuente.en}; sacá «ejemplo» del sello a mano.`);
       if (tenia.ejemplo !== ahora.ejemplo) cambios.push({ rn, campo: 'ejemplo', de: tenia.ejemplo, a: ahora.ejemplo });
     }
   }
