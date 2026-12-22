@@ -55,6 +55,8 @@ test('S13: PRESERVE · un journey sin «novedades» sigue sin problemas y el res
 // S13: «novedades» (versión → texto de la tarjeta de novedad, escrito por el equipo) se lee como `dice`: va a producción tal cual.
 const conNovedades = (lineas) => reemplazar(JOURNEY, 'datos_origen:', `novedades:\n${lineas}\ndatos_origen:`);
 
+const AVISO_SIN_CAMBIO = (clave) => `! J-01: «novedades.${clave}» no coincide con ningún cambio de este journey en los Cambios (por versión o fecha): ese texto no se usa.`;
+
 test('S13 · novedades: un texto que cumple la sección 9 y no lleva datos de personas pasa sin observaciones nuevas', () => {
   esperar(lint(proyecto({ journey: conNovedades('  2: "Ahora el pedido espera la aprobación del encargado. Mirá cómo."') })), { code: 0, stdout: salida() });
 });
@@ -69,6 +71,8 @@ test('S13 · novedades: largo, frases y jerga se revisan como «dice» (error), 
         'J-01: «novedades.3» tiene 3 frases; el máximo es 2.',
         'J-01: «novedades.4» usa jerga técnica («payload»).',
       ],
+      // Las versiones 3 y 4 no existen en el contrato de ejemplo (S14): avisan, sin repetir el texto.
+      avisos: [AVISO_SIN_CAMBIO(3), AVISO_SIN_CAMBIO(4), AVISO_PROPUESTO],
     }),
   });
 });
@@ -93,6 +97,32 @@ test('S13 · novedades: «|», «·», un correo o una serie de dígitos como de
 test('S13 · novedades: un importe o una fecha no se toman por un teléfono', () => {
   esperar(lint(proyecto({ journey: conNovedades('  2: "Desde el 2026-12-12 el tope es de $1.250.000."') })), { code: 0, stdout: salida() });
   esperar(lint(proyecto({ journey: conNovedades('  2: "Ahora son 15 por ciento, o 3 de 5 pedidos."') })), { code: 0, stdout: salida() });
+});
+
+test('S14 · novedades: la clave de versión es canónica: «02», «007» o «00» se rechazan como cualquier otra clave inválida; «0», «2» y «10» valen', () => {
+  const mensajes = (novedades) => { const d = base(); d.novedades = novedades; return validar(d).map((p) => [p.codigo, p.donde, p.mensaje]); };
+  for (const clave of ['02', '007', '00', '+2', '2.0', ' 2']) {
+    assert.deepEqual(mensajes({ [clave]: 'texto' }), [['forma', undefined, `novedades: la clave «${clave}» no es una versión (un número como 2) ni una fecha AAAA-MM-DD`]], clave);
+  }
+  for (const clave of ['0', '2', '10', '2026-12-12']) assert.deepEqual(mensajes({ [clave]: 'texto' }), [], clave);
+});
+
+test('S14 · novedades: una clave «02» corta el lint con el mismo motivo que cualquier clave inválida', () => {
+  esperar(lint(proyecto({ journey: conNovedades('  "02": "Cambió."') })), {
+    code: 1,
+    stdout: salida({ errores: ['J-01: novedades: la clave «02» no es una versión (un número como 2) ni una fecha AAAA-MM-DD.'] }),
+  });
+});
+
+test('S14 · novedades: una clave que no coincide con ningún cambio de ese journey avisa en el lint (journey y clave, nunca el texto) y no corta', () => {
+  esperar(lint(proyecto({ journey: conNovedades('  2: "Ahora el pedido espera al encargado."\n  7: "ZZ-SECRETO-ZZ."\n  2026-03-18: "ZZ-OTRO-ZZ."') })), {
+    code: 0,
+    stdout: salida({ avisos: [`J-01: «novedades.7» no coincide con ningún cambio de este journey en los Cambios (por versión o fecha): ese texto no se usa.`, `J-01: «novedades.2026-03-18» no coincide con ningún cambio de este journey en los Cambios (por versión o fecha): ese texto no se usa.`, AVISO_PROPUESTO] }),
+  });
+});
+
+test('S14 · novedades: la clave que coincide con un cambio que cita al journey (la v2 del contrato de ejemplo) no avisa (PRESERVE)', () => {
+  esperar(lint(proyecto({ journey: conNovedades('  2: "Ahora el pedido espera al encargado."') })), { code: 0, stdout: salida() });
 });
 
 test('S13 · novedades: una clave que no es versión ni fecha corta el lint con el motivo', () => {

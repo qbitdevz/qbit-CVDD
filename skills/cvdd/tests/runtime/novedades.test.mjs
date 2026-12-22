@@ -12,6 +12,7 @@ import { copiarEjemplo, limpiar, reemplazar, escribir, leer } from './helpers.mj
 afterEach(limpiar);
 
 const ORIGEN = origenDe('bcdd/contrato.md');
+const AVISO_SIN_CAMBIO = (clave) => `J-01: «novedades.${clave}» no coincide con ningún cambio de este journey en los Cambios (por versión o fecha): ese texto no se usa.`;
 const J01 = { id: 'J-01', modos: ['ayuda'], contrato: { version: 2, req: 'REQ-03', rn: ['RN-02'] } };
 
 test('el origen es un nombre corto y estable de la fuente: no deja la ruta del contrato en producción', () => {
@@ -104,6 +105,34 @@ test('el número de línea del aviso es el del archivo: cuenta el encabezado, y 
   assert.deepEqual(cont.entradas[0].items.map((i) => i.linea), [4, 6]);
 });
 
+// S14 · A1: el número de línea de un aviso es el del archivo. Solo `\n` (y `\r\n`) termina una línea: U+2028, U+2029 y U+0085 son un carácter más de la
+// línea (no la parten ni corren la numeración); lo que sigue en la misma línea no es otra línea con otra etiqueta.
+for (const [nombre, sep] of [['U+2028', '\u2028'], ['U+2029', '\u2029'], ['U+0085', '\u0085']]) {
+  test(`S14 · ${nombre} no corre los números de línea: un aviso nombra «la línea 5» y nunca repite el texto de Cambios`, () => {
+    const texto = ['## 5. Cambios', '', '### v3 — 2026-05-01 — x', `- **Modificado:** RN-02 ajuste${sep}sigue igual`, '- **Cambio raro:** RN-02 otra cosa'].join('\n');
+    const { entradas, avisos: deLectura } = leerCambios(texto, { modo: 'bcdd' });
+    assert.deepEqual(deLectura, []);
+    assert.deepEqual(entradas[0].items.map((i) => [i.etiqueta, i.linea]), [['Modificado', 4], ['Cambio raro', 5]], 'la línea 4 es una sola, con su etiqueta');
+    const { avisos, novedades } = calcularNovedades({ fuentes: [{ ruta: 'bcdd/contrato.md', entradas }], journeys: [J01], modo: 'bcdd' });
+    assert.equal(avisos.length, 1);
+    assert.match(avisos[0], /: Cambios: la línea 5 cita lo que muestra J-01 /);
+    assert.doesNotMatch(avisos[0], /otra cosa|Cambio raro|sigue igual|ajuste/);
+    assert.deepEqual(novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 3 }], 'la línea 4 sigue siendo un cambio');
+  });
+
+  test(`S14 · ${nombre} en el contrato de un proyecto: el build avisa con el número de línea del archivo y ningún texto de Cambios llega al bundle ni a los avisos`, () => {
+    const dir = copiarEjemplo();
+    const contrato = leer(dir, 'bcdd/contrato.md');
+    const linea = contrato.split('\n').findIndex((l) => l.startsWith('- **Pasa a fuera de alcance:**')) + 1;
+    reemplazar(dir, 'bcdd/contrato.md', '- **Pasa a fuera de alcance:**', `- **Modificado:** RN-02 ajuste-ZZ-UNO-ZZ${sep}ZZ-DOS-ZZ\n- **Cambio raro:** RN-02 ZZ-TRES-ZZ\n- **Pasa a fuera de alcance:**`);
+    const r = construirBundle(dir, { modo: 'ayuda' });
+    assert.equal(r.ok, true);
+    assert.equal(r.avisos.length, 1);
+    assert.match(r.avisos[0], new RegExp(`^bcdd/contrato\\.md: Cambios: la línea ${linea + 1} cita lo que muestra J-01 `));
+    assert.doesNotMatch(JSON.stringify(r), /ZZ-|Cambio raro/);
+  });
+}
+
 test('con un ID que BCDD renombró al dividir el contrato, el journey con el ID viejo igual recibe la novedad', () => {
   const { entradas } = leerCambios('---\nbcdd: 1\n---\n## 5. Cambios\n\n### v4 — 2026-05-01 — ajuste\n- **Regla modificada:** VEN-RN-02, cambia el plazo.\n', { modo: 'bcdd' });
   const journey = { id: 'J-01', modos: ['ayuda'], contrato: { version: 3, req: 'REQ-03', rn: ['RN-02'] } };
@@ -167,11 +196,12 @@ test('S13 · el texto de `novedades` del journey para esa versión va a la noved
   const dir = copiarEjemplo();
   conTextoDelEquipo(dir, '  2: "Ahora un pedido que pasa el crédito espera al encargado."\n  7: "Una versión que no existe."');
   const r = construirBundle(dir, { modo: 'ayuda' });
-  assert.deepEqual(r.avisos, []);
+  assert.deepEqual(r.avisos, [AVISO_SIN_CAMBIO(7)], 'una versión que no existe se avisa (S14), el texto de la que sí existe no');
   assert.deepEqual(r.bundle.novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 2, texto: 'Ahora un pedido que pasa el crédito espera al encargado.' }]);
   // Otra versión: ese texto no se usa.
   const otra = copiarEjemplo();
   conTextoDelEquipo(otra, '  3: "Es de otra versión."');
+  assert.deepEqual(construirBundle(otra, { modo: 'ayuda' }).avisos, [AVISO_SIN_CAMBIO(3)]);
   assert.deepEqual(construirBundle(otra, { modo: 'ayuda' }).bundle.novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 2 }]);
   // El texto del equipo no cambia la huella del journey (no es lo que se probó).
   const base = construirBundle(copiarEjemplo(), { modo: 'validacion', build: 'b', entorno: 'staging' }).bundle.journeys.find((j) => j.id === 'J-01');
@@ -207,4 +237,59 @@ test('S13 · PRESERVE · el bundle de journeys no cambia: sin Cambios que lo cit
   const r = construirBundle(dir, { modo: 'ayuda' });
   assert.equal(Object.hasOwn(r.bundle, 'novedades'), false);
   assert.deepEqual(Object.keys(r.bundle).sort(), ['build', 'cvdd', 'journeys', 'modo']);
+});
+
+// ── S14 · lo que el build avisa de `novedades` (L41): claves sin cambio y textos que no cumplen la sección 9, sin repetir texto ────────────────────
+test('S14 · una clave de `novedades` que no coincide con ningún cambio de ese journey avisa en el build con el journey y la clave, nunca con el texto', () => {
+  const dir = copiarEjemplo();
+  // 7: versión que no existe; 2026-03-18: fecha (en un contrato BCDD la clave es la versión); 1: la v1 existe pero no cita a J-01; 2: sí coincide.
+  conTextoDelEquipo(dir, '  2: "Ahora espera al encargado."\n  7: "ZZ-SECRETO-SIETE-ZZ."\n  2026-03-18: "ZZ-SECRETO-FECHA-ZZ."\n  1: "ZZ-SECRETO-UNO-ZZ."');
+  const r = construirBundle(dir, { modo: 'ayuda' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.avisos, [AVISO_SIN_CAMBIO(1), AVISO_SIN_CAMBIO(7), AVISO_SIN_CAMBIO('2026-03-18')], 'primero los números (así ordena JavaScript las claves), después la fecha');
+  assert.deepEqual(r.bundle.novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 2, texto: 'Ahora espera al encargado.' }]);
+  // La clave que coincide solo con una entrada «(redacción)» tampoco coincide con un cambio.
+  const red = copiarEjemplo();
+  reemplazar(red, 'bcdd/contrato.md', '### v2 — 2026-03-18 — reunión de seguimiento del 17/03', '### v2 — 2026-03-18 — ortografía (redacción)');
+  conTextoDelEquipo(red, '  2: "Ahora espera al encargado."');
+  assert.deepEqual(construirBundle(red, { modo: 'ayuda' }).avisos, [AVISO_SIN_CAMBIO(2)]);
+});
+
+test('S14 · en modo propia las claves son la fecha de la línea o su «vN»; las demás avisan', () => {
+  const { entradas } = leerCambios('## Cambios\n\n- 2026-12-12 · RN-01 cambia el tope\n- v4 · 2026-12-14 · RN-01 nueva\n', { modo: 'propia' });
+  const journey = { id: 'J-01', modos: ['ayuda'], contrato: { version: 1, rn: ['RN-01'] }, novedades: { '2026-12-12': 'a', 4: 'b', 5: 'c', '2026-12-13': 'd' } };
+  const r = calcularNovedades({ fuentes: [{ ruta: 'cvdd/reglas.md', entradas }], journeys: [journey], modo: 'propia' });
+  assert.deepEqual(r.avisos, [AVISO_SIN_CAMBIO(5), AVISO_SIN_CAMBIO('2026-12-13')]);
+});
+
+test('S14 · un journey sin `novedades`, o cuyas claves coinciden, no genera avisos nuevos (PRESERVE)', () => {
+  const dir = copiarEjemplo();
+  assert.deepEqual(construirBundle(dir, { modo: 'ayuda' }).avisos, []);
+  conTextoDelEquipo(dir, '  2: "Ahora espera al encargado."');
+  assert.deepEqual(construirBundle(dir, { modo: 'ayuda' }).avisos, []);
+});
+
+test('S14 · el build avisa (sin repetir el texto) cuando un texto del equipo no cumple la sección 9; lint ya lo da como error', () => {
+  const largo = Array.from({ length: 26 }, (_, i) => `ZZpalabra${i}`).join(' ');
+  const dir = copiarEjemplo();
+  conTextoDelEquipo(dir, `  2: "${largo}"`);
+  const r = construirBundle(dir, { modo: 'ayuda' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.avisos, ['J-01: «novedades.2» no cumple la sección 9 (más de 25 palabras): se ve en producción tal cual; corregilo (cvdd lint dice qué).']);
+  const dos = copiarEjemplo();
+  conTextoDelEquipo(dos, '  2: "Uno payload. Dos. Tres."');
+  const r2 = construirBundle(dos, { modo: 'ayuda' });
+  assert.deepEqual(r2.avisos, ['J-01: «novedades.2» no cumple la sección 9 (más de 2 frases y jerga técnica): se ve en producción tal cual; corregilo (cvdd lint dice qué).']);
+  assert.doesNotMatch(r2.avisos.join('\n'), /payload/);
+  assert.equal(r2.bundle.novedades.entradas[0].texto, 'Uno payload. Dos. Tres.', 'es del equipo: se compila igual');
+});
+
+test('S14 · A2 · el build no repite texto de Cambios en ningún aviso (entrada que no se entiende, texto fuera de una entrada): ni nombres ni correos, solo archivo y línea', () => {
+  const dir = copiarEjemplo();
+  reemplazar(dir, 'bcdd/contrato.md', '### v1 — 2026-03-04 — reunión inicial', '### Versión de Zoilo Quispe zoilo.q@cliente.com\n- **Nuevo:** RN-02.\n\n### v1 — 2026-03-04 — reunión inicial');
+  reemplazar(dir, 'bcdd/contrato.md', '## 5. Cambios\n', '## 5. Cambios\n\nLo confirmó Rosa Gómez, rosa@cliente.com\n');
+  const r = construirBundle(dir, { modo: 'ayuda' });
+  assert.equal(r.ok, true);
+  assert.equal(r.avisos.length, 2);
+  assert.doesNotMatch(JSON.stringify(r), /Zoilo|Quispe|Rosa|Gómez|@/);
 });

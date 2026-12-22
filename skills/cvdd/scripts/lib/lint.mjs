@@ -3,10 +3,12 @@
 // que necesita `cvdd informe` (§11.1): `vencidos` ([{ journey, motivo, mensaje }]: `mensaje` es el error del lint) y
 // `cobertura` ({ total, conJourney, conMotivo, sinJourney }: las RN acordadas —con pantalla, con BCDD— por cómo se cubren).
 import { buscarAnclas } from './anclas.mjs';
+import { leerCambios } from './cambios.mjs';
 import { norm } from './contrato.mjs';
 import { cargarFuente, resolverRegla, resolverRequisito } from './fuente.mjs';
 import { cargarConfig, cargarJourneys, RE_ID_JOURNEY, RUTA_CONFIG } from './journey.mjs';
 import { sellosDeRN } from './sello.mjs';
+import { avisoDeClaveSinCambio, calcularNovedades } from './novedades.mjs';
 import { motivoDatosDePersona, revisarTexto } from './textos.mjs';
 
 const ESTADOS_SIN_MISION = ['a confirmar', 'descartada', 'descartado'];
@@ -61,6 +63,14 @@ export function lintProyecto(raiz) {
     if (!busqueda.faltantes.length) anclas = busqueda.anclas;
   }
   const dondeBuscar = config.codigo.join(', ');
+
+  // Las claves de `novedades` que no coinciden con ningún cambio de su journey (las mismas que avisa el build): se lee Cambios solo para eso.
+  const sinCambio = new Set(calcularNovedades({
+    fuentes: fuente.archivos.map((a) => ({ ruta: a.ruta, entradas: leerCambios(a.texto, { modo: fuente.modo }).entradas })),
+    journeys: entradas.map((e) => e.journey).filter(Boolean),
+    equivalencias: fuente.equivalencias,
+    modo: fuente.modo,
+  }).sinCambio.map((x) => `${x.journey}\n${x.clave}`));
 
   const citadas = new Set();
   const vencidos = [];
@@ -141,6 +151,7 @@ export function lintProyecto(raiz) {
         for (const m of revisarTexto(texto)) errorDelJourney(`«novedades.${version}» ${m}`);
         const motivo = motivoDatosDePersona(texto);
         if (motivo) W(id, `«novedades.${version}» se ve en producción y no debería llevar datos de una persona (${motivo}): sacalos.`);
+        if (sinCambio.has(`${j.id}\n${version}`)) avisos.push(avisoDeClaveSinCambio(j.id, version));
       }
     }
 

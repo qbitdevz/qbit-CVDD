@@ -18,9 +18,10 @@ const esTexto = (v) => typeof v === 'string' && v.trim() !== '';
 const esMapa = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const esNumero = (v) => typeof v === 'number' && Number.isFinite(v);
 
-// Clave de `novedades`: la versión del contrato o de las reglas (un entero) o la fecha de la línea de Cambios (AAAA-MM-DD, existente en el calendario).
+// Clave de `novedades`: la versión del contrato o de las reglas (un entero escrito como se lee: sin ceros a la izquierda, `02` no vale) o la fecha de
+// la línea de Cambios (AAAA-MM-DD, existente en el calendario).
 export function esClaveDeNovedad(clave) {
-  if (/^\d+$/.test(clave)) return true;
+  if (/^(?:0|[1-9]\d*)$/.test(clave)) return true;
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clave);
   if (!m) return false;
   const f = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));

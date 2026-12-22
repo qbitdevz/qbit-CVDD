@@ -63,8 +63,8 @@ test('una entrada que no se entiende se avisa y se salta; las demás se siguen l
   ].join('\n')), { modo: 'bcdd' });
   assert.deepEqual(entradas.map((e) => e.orden), [2]);
   assert.deepEqual(avisos, [
-    'Cambios: no entendí la entrada «### Versión tres» (tiene que ser «### vN — fecha — motivo»): no se usa para las novedades.',
-    'Cambios: hay texto fuera de una entrada «### vN» (empieza con «Nota suelta antes de las entradas.»): no se usa para las novedades.',
+    'Cambios: no entendí la entrada de la línea 17 (tiene que ser «### vN — fecha — motivo»): no se usa para las novedades.',
+    'Cambios: hay texto fuera de una entrada «### vN» (en la línea 16): no se usa para las novedades.',
   ]);
 });
 
@@ -93,7 +93,7 @@ test('modo propia: una línea por cambio con su fecha (lista, tabla o con vN); s
     [20261212, '2026-12-12', null, false, ['RN-01']],
     [20261210, '2026-12-10', null, false, ['RN-01', 'RN-02']],
   ]);
-  assert.deepEqual(avisos, ['Cambios: no entendí la línea «Una línea sin fecha» (tiene que empezar con la fecha AAAA-MM-DD): no se usa para las novedades.']);
+  assert.deepEqual(avisos, ['Cambios: no entendí la línea 19 (tiene que empezar con la fecha AAAA-MM-DD): no se usa para las novedades.']);
 });
 
 test('el ejemplo de solo reglas se lee sin avisos', () => {
@@ -101,4 +101,32 @@ test('el ejemplo de solo reglas se lee sin avisos', () => {
   assert.deepEqual(avisos, []);
   assert.ok(entradas.length >= 1);
   assert.ok(entradas.every((e) => Number.isInteger(e.orden)));
+});
+
+// S14 · A2: ningún aviso del build repite texto de Cambios (llega a los registros de CI): solo el archivo (lo agrega el build) y el número de línea.
+test('S14 · los avisos de lectura no llevan texto de Cambios: ni nombres ni correos, en las tres formas (entrada, texto fuera, línea propia)', () => {
+  const secretos = ['Zoilo Quispe', 'zoilo.q@cliente.com', 'Rosa Gómez'];
+  const bcdd = leerCambios(conCambios([
+    'Rosa Gómez aprobó antes de las entradas, escribile a zoilo.q@cliente.com.',
+    '### Versión de Zoilo Quispe zoilo.q@cliente.com',
+    '- **Modificado:** REQ-01, cambia.',
+    '### v2 — 2026-03-18 — reunión',
+    '- **Modificado:** REQ-01, cambia.',
+  ].join('\n')), { modo: 'bcdd' });
+  assert.equal(bcdd.avisos.length, 2);
+  const propia = leerCambios('## Cambios\n\n- Zoilo Quispe confirmó por zoilo.q@cliente.com\n- 2026-12-12 · RN-01 cambia\n', { modo: 'propia' });
+  assert.deepEqual(propia.avisos, ['Cambios: no entendí la línea 3 (tiene que empezar con la fecha AAAA-MM-DD): no se usa para las novedades.']);
+  for (const aviso of [...bcdd.avisos, ...propia.avisos]) {
+    for (const s of secretos) assert.ok(!aviso.includes(s), `el aviso repite «${s}»: ${aviso}`);
+    assert.doesNotMatch(aviso, /@|Gómez|Quispe/);
+  }
+});
+
+test('S14 · una línea larga o con separadores raros tampoco se repite en los avisos', () => {
+  const larga = `Lo confirmó ${'Zoilo Quispe '.repeat(20)}`;
+  const { avisos } = leerCambios(`## Cambios\n\n- ${larga}\n- ${larga}\u2028zoilo.q@cliente.com\n`, { modo: 'propia' });
+  assert.deepEqual(avisos, [
+    'Cambios: no entendí la línea 3 (tiene que empezar con la fecha AAAA-MM-DD): no se usa para las novedades.',
+    'Cambios: no entendí la línea 4 (tiene que empezar con la fecha AAAA-MM-DD): no se usa para las novedades.',
+  ]);
 });

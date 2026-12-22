@@ -8,7 +8,8 @@
 //     va en el título de la entrada (toda la entrada) o en una línea (solo esa línea).
 //   · `cvdd/reglas.md` (modo propia, `## Cambios`): una línea por cambio que empieza con su fecha (`- 2026-12-10 · alta de RN-01 …`,
 //     también en tabla, con un `vN` antes de la fecha si lo lleva). Es lo que pide §4.2: «cada cambio deja una línea».
-// Lo que no se entiende se avisa (`avisos`) y se salta: nunca lanza ni corta un build.
+// Lo que no se entiende se avisa (`avisos`) y se salta: nunca lanza ni corta un build. Un aviso nombra solo el número de línea (el archivo lo agrega
+// quien llama): nunca repite texto de los Cambios, que puede llevar nombres o correos y los avisos llegan a los registros de CI.
 // → { entradas, avisos }. Cada entrada: { orden, version, fecha, titulo, redaccion, items: [{ etiqueta, texto, citas, redaccion, linea }] },
 // la más nueva primero. `linea` es el número de línea del archivo (desde 1; una línea continuada con sangría cuenta desde donde empieza):
 // es lo único de una línea que puede nombrar un aviso del build. El `texto` de las líneas es para leer los Cambios, nunca para el bundle. `orden` es lo que se compara para saber qué es más nuevo: la versión (BCDD) o la fecha AAAAMMDD (reglas.md).
@@ -25,13 +26,12 @@ const lineasLimpias = (texto) => String(texto)
   .normalize('NFC')
   .replace(/```[\s\S]*?```/g, sinSaltos)
   .replace(/<!--[\s\S]*?-->/g, sinSaltos)
-  // Todo lo que un editor o un navegador lee como fin de línea (también U+2028, U+2029 y U+0085): lo que sigue es otra línea, con su
-  // propia etiqueta, y no puede colarse en la anterior.
-  .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/);
+  // Solo `\n` (y `\r\n`) termina una línea: así el número de línea que nombra un aviso es el del archivo. U+2028, U+2029, U+0085 (y `\r`, `\v`,
+  // `\f`) son un carácter más de la línea: no la parten ni corren la numeración (el resto de la línea se lee como parte de ella).
+  .split(/\r?\n/);
 
 const nivel = (l) => /^(#{1,6})\s+\S/.exec(l)?.[1].length ?? 0;
 const tituloDe = (l) => l.replace(/^#+\s+/, '').replace(/\s+#+\s*$/, '').trim();
-const corto = (t) => (t.length > 60 ? `${t.slice(0, 60)}…` : t);
 
 // Las líneas de la sección «Cambios» (sin el encabezado) y el número de línea (desde 1) de la primera. null si no está. En un contrato BCDD también vale «## 5. …» aunque
 // el título esté en otro idioma: BCDD fija la numeración de las secciones.
@@ -68,13 +68,13 @@ function item(crudo, linea) {
   return { etiqueta, texto, citas: citasDe(texto), redaccion: RE_REDACCION.test(crudo), linea };
 }
 
-const RE_VERSION = /^v(\d+)\b\s*(?:[—–-]+\s*)?(\d{4}-\d{2}-\d{2})?\s*(?:[—–-]+\s*)?(.*)$/i;
+const RE_VERSION = /^v(\d+)\b\s*(?:[—–-]+\s*)?(\d{4}-\d{2}-\d{2})?\s*(?:[—–-]+\s*)?(.*)$/is;
 
 function entradasBcdd({ cuerpo, desde }, avisos) {
   const entradas = [];
   let actual = null; // la entrada que se está leyendo; null mientras no hubo ninguna; 'ignorar' tras una que no se entendió
   let ultimo = null; // el último item, por si la línea siguiente lo continúa
-  let fuera = null;
+  let fuera = null; // el número de línea del primer texto fuera de una entrada
   for (const [i, linea] of cuerpo.entries()) {
     const numero = desde + i;
     if (nivel(linea) === 3) {
@@ -82,7 +82,7 @@ function entradasBcdd({ cuerpo, desde }, avisos) {
       const m = RE_VERSION.exec(titulo);
       ultimo = null;
       if (!m) {
-        avisos.push(`Cambios: no entendí la entrada «### ${titulo}» (tiene que ser «### vN — fecha — motivo»): no se usa para las novedades.`);
+        avisos.push(`Cambios: no entendí la entrada de la línea ${numero} (tiene que ser «### vN — fecha — motivo»): no se usa para las novedades.`);
         actual = 'ignorar';
         continue;
       }
@@ -94,10 +94,10 @@ function entradasBcdd({ cuerpo, desde }, avisos) {
     if (!linea.trim() || nivel(linea)) continue;
     if (actual === 'ignorar') continue;
     if (actual === null) {
-      fuera ??= linea.trim();
+      fuera ??= numero;
       continue;
     }
-    const lista = /^\s{0,1}[-*+]\s+(.*)$/.exec(linea);
+    const lista = /^\s{0,1}[-*+]\s+(.*)$/s.exec(linea);
     if (lista) {
       ultimo = { crudo: lista[1], entrada: actual, numero };
       actual.items.push(item(lista[1], numero));
@@ -111,7 +111,7 @@ function entradasBcdd({ cuerpo, desde }, avisos) {
       ultimo = { crudo: linea.trim(), entrada: actual, indice: actual.items.length - 1, numero };
     }
   }
-  if (fuera) avisos.push(`Cambios: hay texto fuera de una entrada «### vN» (empieza con «${corto(fuera)}»): no se usa para las novedades.`);
+  if (fuera !== null) avisos.push(`Cambios: hay texto fuera de una entrada «### vN» (en la línea ${fuera}): no se usa para las novedades.`);
   return entradas;
 }
 
@@ -135,7 +135,7 @@ function entradasPropia({ cuerpo, desde }, avisos) {
     const mes = m ? Number(m[3]) : 0;
     const dia = m ? Number(m[4]) : 0;
     if (!m || mes < 1 || mes > 12 || dia < 1 || dia > 31) {
-      avisos.push(`Cambios: no entendí la línea «${corto(linea)}» (tiene que empezar con la fecha AAAA-MM-DD): no se usa para las novedades.`);
+      avisos.push(`Cambios: no entendí la línea ${desde + i} (tiene que empezar con la fecha AAAA-MM-DD): no se usa para las novedades.`);
       continue;
     }
     const it = item(m[5], desde + i);

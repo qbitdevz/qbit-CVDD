@@ -5,7 +5,8 @@
 // Sin `texto`, la tarjeta es una plantilla fija con el `titulo` del journey (runtime/textos.mjs).
 import { createHash } from 'node:crypto';
 import { norm } from './contrato.mjs';
-import { motivoDatosDePersona } from './textos.mjs';
+import { esClaveDeNovedad } from './journey.mjs';
+import { contarFrases, contarPalabras, jergaEn, MAX_FRASES, MAX_PALABRAS, motivoDatosDePersona } from './textos.mjs';
 
 // Marcas de BCDD que no son un cambio de lo que la persona hace en la pantalla (Actualizar y Aprobar de BCDD).
 const MARCAS_INTERNAS = ['diferencia detectada', 'contradiccion atajada', 'construido a riesgo', 'linea base'];
@@ -53,13 +54,28 @@ function textoDelEquipo(journey, entrada, modo) {
   return undefined;
 }
 
+// Lo que no cumple de la sección 9 un texto del equipo, sin repetir nada del texto: «más de 25 palabras», «más de 2 frases», «jerga técnica».
+function incumplimientosDeLaSeccion9(texto) {
+  const faltas = [];
+  if (contarPalabras(texto) > MAX_PALABRAS) faltas.push(`más de ${MAX_PALABRAS} palabras`);
+  if (contarFrases(texto) > MAX_FRASES) faltas.push(`más de ${MAX_FRASES} frases`);
+  if (jergaEn(texto).length) faltas.push('jerga técnica');
+  return faltas.length > 1 ? `${faltas.slice(0, -1).join(', ')} y ${faltas.at(-1)}` : (faltas[0] ?? '');
+}
+
+// Un texto de `novedades` sin cambio al que corresponda: avisa por journey y clave (la clave es canónica: un número o una fecha), nunca por texto.
+export const avisoDeClaveSinCambio = (journey, clave) => `${journey}: «novedades.${clave}» no coincide con ningún cambio de este journey en los Cambios (por versión o fecha): ese texto no se usa.`;
+
 // Avisos del texto que el equipo escribe en `novedades` (va a producción tal cual): lo mismo que avisa el lint, sin repetir el texto.
 export function avisosDeTextosDelEquipo(journeys) {
   const avisos = [];
   for (const j of journeys) {
     if (!j?.modos?.includes('ayuda') || j.novedades === null || typeof j.novedades !== 'object') continue;
     for (const [clave, texto] of Object.entries(j.novedades)) {
-      const motivo = typeof texto === 'string' ? motivoDatosDePersona(texto) : '';
+      if (typeof texto !== 'string') continue;
+      const faltas = incumplimientosDeLaSeccion9(texto);
+      if (faltas) avisos.push(`${j.id}: «novedades.${clave}» no cumple la sección 9 (${faltas}): se ve en producción tal cual; corregilo (cvdd lint dice qué).`);
+      const motivo = motivoDatosDePersona(texto);
       if (motivo) avisos.push(`${j.id}: «novedades.${clave}» se ve en producción y no debería llevar datos de una persona (${motivo}): sacalos.`);
     }
   }
@@ -70,7 +86,8 @@ export function avisosDeTextosDelEquipo(journeys) {
 //   fuentes       [{ ruta, entradas }]: lo que devuelve `leerCambios` de cada archivo (el contrato, o el índice y los módulos).
 //   journeys      los journeys del proyecto (validados): solo cuentan los que tienen modo `ayuda`.
 //   equivalencias Map ID anterior → ID nuevo (contrato dividido): un ID viejo en un lado y el nuevo en el otro es el mismo.
-// → { novedades: { ultimas, entradas } | null, avisos }. `ultimas`: la entrada más nueva de cada fuente (lo que ve primero quien nunca
+// → { novedades: { ultimas, entradas } | null, avisos, sinCambio }. `sinCambio`: [{ journey, clave }] las claves de `novedades` de un journey de
+// ayuda que no coinciden con ningún cambio que lo cite (y `avisos` ya trae su aviso, por journey y clave). `ultimas`: la entrada más nueva de cada fuente (lo que ve primero quien nunca
 // abrió la aplicación); `entradas`: [{ journey, origen, orden, texto? }] por journey y orden.
 export function calcularNovedades({ fuentes, journeys, equivalencias = new Map(), modo = 'bcdd' }) {
   const avisos = [];
@@ -83,6 +100,7 @@ export function calcularNovedades({ fuentes, journeys, equivalencias = new Map()
   }));
   const ultimas = {};
   const entradas = [];
+  const conCambio = new Set(); // `${journey}\n${clave}` de cada cambio (no «(redacción)») que cita al journey
   for (const { ruta, entradas: lista } of fuentes) {
     const origen = origenDe(ruta);
     if (lista.length) ultimas[origen] = Math.max(...lista.map((e) => e.orden));
@@ -101,6 +119,7 @@ export function calcularNovedades({ fuentes, journeys, equivalencias = new Map()
           }
         }
         if (!citan.some((i) => esCambio(i, modo))) continue;
+        for (const clave of clavesDe(entrada, modo)) conCambio.add(`${j.id}\n${clave}`);
         const texto = textoDelEquipo(j, entrada, modo);
         entradas.push({ journey: j.id, origen, orden: entrada.orden, ...(texto === undefined ? {} : { texto }) });
       }
@@ -115,5 +134,15 @@ export function calcularNovedades({ fuentes, journeys, equivalencias = new Map()
       if (previa.texto === undefined && e.texto !== undefined) previa.texto = e.texto;
     } else juntas.push(e);
   }
-  return { novedades: juntas.length ? { ultimas, entradas: juntas } : null, avisos };
+  // Una clave de `novedades` (canónica: lo demás ya es un error del journey) que no coincide con ningún cambio de ese journey no se usa nunca.
+  const sinCambio = [];
+  for (const j of ayuda) {
+    if (j.novedades === null || typeof j.novedades !== 'object' || Array.isArray(j.novedades)) continue;
+    for (const clave of Object.keys(j.novedades)) {
+      if (!esClaveDeNovedad(clave) || conCambio.has(`${j.id}\n${clave}`)) continue;
+      sinCambio.push({ journey: j.id, clave });
+      avisos.push(avisoDeClaveSinCambio(j.id, clave));
+    }
+  }
+  return { novedades: juntas.length ? { ultimas, entradas: juntas } : null, avisos, sinCambio };
 }
