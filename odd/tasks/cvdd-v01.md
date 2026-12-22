@@ -18,9 +18,9 @@ Zero runtime dependencies for the skill scripts (same style as BCDD); `@playwrig
 
 | ID | Specs | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 | S2, S3, S4, S5 (+ example contract/journeys of S7) | gentle-ai-worker (context backstop) | pending | — |
-| T2 | S6, S7 | gentle-ai-worker (context backstop) | pending | — |
-| T3 | S1 (SKILL.md, README, install notes) | inline or worker | pending | — |
+| T1 | S2, S3, S4, S5 (+ example contract/journeys of S7) | gentle-ai-worker (context backstop) | done | 378e97e |
+| T2 | S6, S7 | gentle-ai-worker, isolated worktree, in parallel with T1 | done | 743a7f4 |
+| T3 | S1 (SKILL.md, README, install notes) | inline | done | see Log L11 |
 
 ## Log
 
@@ -31,4 +31,7 @@ Zero runtime dependencies for the skill scripts (same style as BCDD); `@playwrig
 - **L5** (user, start of implementation): «ok, continua»
 - **L7** (BCDD session, final 0.5 formats): section 3 header «| ID | Regla | Ejemplo | Estado | Fuente |», Ejemplo optional («—» if none), «situación → resultado»; ending in «(a confirmar)» = not approved, so `datos_origen` must not be `ejemplo-aprobado` (new lint error). Seal identical on both sides, final period kept; rule and example sealed separately, inline or block form. `sin_mision:` block in cvdd/cvdd.yaml. Delivery evidence in the REQ Fuente: «entregado: nombre · fecha · misión CVDD J-NN · cvdd/aceptaciones/<fecha>-J-NN.json». Cambios marks «(redacción)», «Diferencia detectada», «Contradicción atajada». ID equivalence table in BCDD redaccion.md (Proyectos grandes); out of v0.1. Forwarded to the T1 worker.
 - **L8** (user): «si renombras al igual que aca asi queda todo prolijo» (aligning with `qbitdevz/qbit-BCDD`). Local names already match (`qbit-CVDD`, Engram project `qbit-cvdd`; npm package name stays lowercase `qbit-cvdd` because npm forbids uppercase). GitHub repo `qbitdevz/qbit-CVDD`: user chose «Esperar a cerrar la v0.1»; create and push only after v0.1 is closed and verified, and confirm visibility then.
+- **L9** (incident): session restart at 08:52 killed the first T1 worker; its partial lib/ files were reviewed and kept by the relaunched worker.
+- **L10** (user): «ok arranca a fondo». T2 ran in parallel in worktree `../qbit-CVDD-t2` (removed after merge). Verified on the real example: `npm test` 90/90, `npm run lint:ejemplo` 0 errors / 5 warnings (borrador, propuesto-por-agente, RN-03/04/05 without journey), `npm run test:e2e` J-01 green. `produccion:` key and guard semantics written back into docs/cvdd.md §4.1/§7.2.
+- **L11** (slices): T1 and T2 commits exceed the ~400-line slice (≈2.0k and ≈0.9k lines, mostly tests and example data); delivery shape to choose when publishing. T3 commit closes v0.1.
 - **L6** (decision): repo initialised (`main` 45a1bc0 holds the original .docx and `docs/cvdd.md`); feature branch `feat/cvdd-v0.1`. Example contract copied from BCDD `skills/bcdd/assets/ejemplo-contrato.md` (MIT, «Copyright (c) 2026 BCDD contributors») into `ejemplos/distribuidora-norte/bcdd/contrato.md`.
