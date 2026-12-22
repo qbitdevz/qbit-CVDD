@@ -1316,8 +1316,12 @@ No hay ninguna opción para saltear esa regla. La skill tampoco lo corre sola.
 **Nunca contra producción.** Usa la misma guarda que la siembra y las misiones (sección 7.2): si `--entorno` (o `CVDD_ENTORNO`, o `entorno_mision`) es producción, o no se puede descartar que lo sea, sale con 2
 con el mensaje de la guarda y sin crear nada. Corre sobre un entorno local o de validación, con el adaptador de siembra del proyecto (con su guarda): un espacio efímero por journey, **que siempre se descarta**:
 al terminar, si algo falla y con `SIGINT` (Ctrl+C), `SIGTERM` o `SIGHUP` en cualquier momento (misma política que la sesión de misión: `SIGTERM` y `SIGHUP` dejan de esperar al instante una creación colgada,
-`SIGINT` la espera una vez y una segunda señal la abandona; cada creación tiene el tiempo máximo de `CVDD_CREAR_MAX_S`, 120 s; un espacio cuya creación no volvió no se puede descartar y el aviso lo dice). El navegador
-tampoco sale del origen del espacio de prueba: un enlace a otro sitio no navega y cualquier otra navegación a otro origen se aborta en la red; ambos cuentan como duda.
+`SIGINT` la espera una vez y una segunda señal la abandona; cada creación tiene el tiempo máximo de `CVDD_CREAR_MAX_S`, 120 s; un espacio cuya creación no volvió no se puede descartar y el aviso lo dice). **El descarte
+tiene el mismo tiempo máximo** (`CVDD_CREAR_MAX_S`): si el adaptador no vuelve de `descartar`, o si llega una segunda señal mientras se descarta (la primera avisa y espera), el comando deja de esperar, dice
+cuál espacio puede haber quedado sin descartar y que hay que revisarlo y borrarlo a mano en el entorno de pruebas (`El descarte del espacio de prueba t1 no respondió en 120 s: puede haber quedado sin descartar. …`), y sale con 1
+sin probar los journeys que faltan. El navegador tampoco sale del origen del espacio de prueba: un enlace a otro sitio no navega y cualquier otra navegación a otro origen se aborta en la red; ambos cuentan como duda.
+**Una ventana nueva** (`window.open`, un enlace con `target="_blank"`, del mismo sitio o de otro) tampoco se abre: se cierra, el modelo recibe `no se pudo (esa acción abría una ventana nueva y CVDD no la dejó abrir)`, cuenta
+como duda y la corrida sigue sobre la pantalla de la aplicación, que no cambia; el espacio de prueba se descarta igual.
 
 **Qué se le manda al proveedor, y qué nunca.** En cada turno el modelo recibe solamente:
 
@@ -1326,7 +1330,9 @@ tampoco sale del origen del espacio de prueba: un enlace a otro sitio no navega 
 - lo que ya intentó («Clic en el botón «Nuevo pedido»: hecho.» / «…: no se pudo (no se ve o no está habilitado).»), sin decirle si era el paso correcto.
 
 **Nunca** recibe: ningún `data-cvdd-id`, selector ni ancla, la `comprobacion`, los `datos`, el contrato, el sello, las reglas ni nada interno de CVDD (el prompt se arma solo con esos tres textos y la vista, y las pruebas lo
-verifican con el journey y la pantalla de la demo). La clave de la API tampoco va nunca en el contenido. Para el primer turno de J-01 de la demo, el texto es:
+verifican con el journey y la pantalla de la demo). La clave de la API tampoco va nunca en el contenido. El contenido de la pantalla no puede cerrar la zona `<pantalla>…</pantalla>` que lo encierra: el cierre
+(y la apertura) se neutraliza también escrito con espacios (`</ pantalla>`), letras de ancho completo (`＜/pantalla＞`) o caracteres invisibles, tras pasar el texto a NFKC y sacarle espacios y caracteres invisibles;
+el resto de la vista queda tal cual. Para el primer turno de J-01 de la demo, el texto es:
 
 ```
 Tarea: Un pedido que supera el crédito espera al encargado
@@ -1366,7 +1372,9 @@ como palabra o número entero), `me_rindo` («me rindo») y `termine` («termin�
 que se repite, un texto que no le pidieron) **se rechaza y cuenta como duda**, y se le devuelve al modelo un texto de CVDD, nunca el error de Playwright.
 
 **Guarda de costo.** `--max-acciones` limita las acciones por journey (cada una es una llamada al modelo; las rechazadas también cuentan) y `--max-tokens` los tokens (entrada más salida) que se pueden gastar; cada llamada pide
-como mucho 300 tokens de salida y nunca más de los que quedan. Al llegar a un tope el agente para, y el informe lo dice. El informe trae el modelo, los tokens y la cantidad de acciones y llamadas. Costo máximo por
+como mucho 300 tokens de salida y nunca más de los que quedan. Al llegar a un tope el agente para, y el informe lo dice. El informe trae el modelo, los tokens y la cantidad de acciones y llamadas.
+**La cuenta de tokens falla cerrada:** cada número de uso que informa el proveedor tiene que ser finito y no negativo (lo que falta cuenta 0); si es negativo, texto, infinito o no se puede sumar, esa llamada se cuenta
+como el tope entero de `--max-tokens`, el agente para y el informe agrega `⚠ El proveedor informó un uso de tokens que CVDD no puede usar: se contó como el tope de tokens (80.000).` (en JSON, `uso.invalido: true`). Costo máximo por
 journey: lo que cuesten `--max-tokens` tokens del modelo elegido; con varios journeys se suma uno por cada uno, y antes de empezar se avisa por la salida de error cuántos son (`…por journey, y son 3 journeys.`).
 
 **El veredicto es de CVDD.** Cuando el agente dice «terminé», se rinde o se queda sin acciones o tokens, CVDD corre la `comprobacion` del journey sobre la pantalla, igual que el runner de Playwright (`contiene` / `no_contiene`
@@ -1411,10 +1419,17 @@ Sugerencias:
 
 **Proveedor.** `agente: { proveedor, modelo }` en `cvdd.yaml` (sección 4.1; por defecto `anthropic` y `claude-haiku-5-5`). El adaptador de Anthropic habla con la API de Mensajes (`POST https://api.anthropic.com/v1/messages`, versión
 `2023-06-01`, una herramienta obligatoria por turno) por `fetch`, sin SDK ni dependencias. **La clave sale solo de la variable de entorno `ANTHROPIC_API_KEY`**: nunca de un archivo (ni de `cvdd.yaml`) ni de un argumento ni
-de una opción, no se imprime, no se escribe en el informe y no entra en ningún mensaje de error (lo que viene del servidor se pasa por un filtro que la oculta, y de un fallo de red solo se muestra su código). Sin la variable sale
+de una opción, no se imprime, no se escribe en el informe y no entra en ningún mensaje de error. Todo lo que viene del servidor (el nombre de la herramienta, cada campo de lo que pide, el texto, el tipo y el mensaje de un error)
+se pasa por un filtro que la oculta **antes** de recortarlo, y de un fallo de red solo se muestra su código. La llamada va con `redirect: "error"`: si el servidor contesta con una redirección no se la sigue (la clave
+solo se manda a la dirección de la API) y es un error del proveedor. Sin la variable sale
 con 2 y dice `Falta la clave del proveedor: definí ANTHROPIC_API_KEY en el entorno (CVDD no la lee de archivos ni de argumentos y nunca la muestra).`, sin crear nada. Un error del proveedor (HTTP 401, 429, 529, sin red, tiempo
 de espera de 60 s) no es un veredicto: no hay informe, se dice el error, se descarta el espacio y sale con 1. Para sumar otro proveedor basta una fábrica con la misma forma (`{ id, modelo, decidir(peticion) }`) en
-`scripts/agente/proveedores.mjs` y su nombre en la lista que acepta `agente.proveedor`. Las pruebas usan un proveedor de guion y nunca tocan la red.
+`scripts/agente/proveedores.mjs` y su nombre en la lista que acepta `agente.proveedor`; su respuesta lleva `uso: { entrada, salida }` con números finitos y no negativos (o `invalido: true` si no los puede dar). Las pruebas
+usan un proveedor de guion y nunca tocan la red.
+
+**Lo que se repite de lo que escribió la persona.** Un valor de `agente.proveedor`, `agente.modelo`, una clave desconocida de `agente`, `--journey`, `--modelo` o `--entorno` que aparece en un mensaje de error del lint o del
+comando sale en una sola línea (sin saltos de línea ni caracteres de control) y recortado, y **nunca si parece una clave de API** (empieza con `sk-`, es una palabra de 40 caracteres o más sin espacios, o es la propia
+`ANTHROPIC_API_KEY`): en su lugar dice `(valor oculto)`. Un id de modelo con forma de clave tampoco es válido.
 
 **Privacidad.** El contenido de la pantalla del entorno de pruebas **sale a un servicio externo** (el proveedor del modelo). Antes de empezar, el comando lo avisa por la salida de error (`Se va a mandar a anthropic
 (claude-haiku-5-5) el texto de la tarea y el contenido de la pantalla de http://127.0.0.1:4173: usá solo datos de prueba.`). Por eso: **usá solo datos de prueba sembrados** (los del adaptador de siembra), nunca datos de
