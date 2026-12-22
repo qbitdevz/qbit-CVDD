@@ -223,3 +223,100 @@ test('la grabación de sesión no se toca: de todo el cliente solo se llama capt
   resultadoMision(t, { journey: 'J-01', resultado: 'aprobada', duracion_s: 5 });
   assert.deepEqual([...new Set(c.llamadas.map(([m]) => m))], ['capture']);
 });
+
+// ── v0.4 endurecido (S12) ──────────────────────────────────────────────────────────────────────────────────────────────────────
+test('A2 · retirar() siempre gana, también con una función de consentimiento, hasta que se vuelva a consentir()', () => {
+  const c = clienteFalso();
+  const t = fabrica(c, { consentimiento: () => true });
+  const s = t.rastrear(JOURNEY, 'ayuda');
+  s.alIniciar();
+  assert.equal(c.capturas().length, 1, 'la aplicación consintió con su función');
+  t.retirar();
+  assert.equal(t.consentido(), false);
+  s.alIniciar();
+  t.configurar({ consentimiento: () => true });
+  s.alIniciar();
+  assert.equal(c.capturas().length, 1, 'ni siquiera cambiando la función');
+  t.consentir();
+  assert.equal(t.consentido(), true);
+  s.alIniciar();
+  assert.equal(c.capturas().length, 2);
+  // consentir() no pasa por encima de una función que dice que no.
+  const d = clienteFalso();
+  const u = fabrica(d, { consentimiento: () => false });
+  u.retirar();
+  assert.equal(u.consentir(), false);
+  u.rastrear(JOURNEY, 'ayuda').alIniciar();
+  assert.deepEqual(d.llamadas, []);
+});
+
+test('A3 · si la persona se dio de baja en PostHog, cualquier valor verdadero (no solo true) corta el envío; falso sigue', () => {
+  for (const baja of [1, 'sí', 'false', {}, [], Symbol.for('x')]) {
+    const c = clienteFalso({ has_opted_out_capturing: () => baja });
+    const t = fabrica(c);
+    t.consentir();
+    t.rastrear(JOURNEY, 'ayuda').alIniciar();
+    assert.deepEqual(c.llamadas, [], String(String(baja)));
+  }
+  for (const noBaja of [false, 0, '', null, undefined]) {
+    const c = clienteFalso({ has_opted_out_capturing: () => noBaja });
+    const t = fabrica(c);
+    t.consentir();
+    t.rastrear(JOURNEY, 'ayuda').alIniciar();
+    assert.equal(c.capturas().length, 1, String(noBaja));
+  }
+  const falla = clienteFalso({ has_opted_out_capturing: () => { throw new Error('PostHog falló'); } });
+  const t = fabrica(falla);
+  t.consentir();
+  assert.doesNotThrow(() => t.rastrear(JOURNEY, 'ayuda').alIniciar());
+  assert.deepEqual(falla.llamadas, [], 'si no se puede saber si se dio de baja, no se envía');
+});
+
+test('A4 · el evento de la misión sin un resultado válido no sale (journey y modo no bastan)', () => {
+  for (const resultado of [undefined, null, '', 'quizás', 'APROBADA', 3, {}]) {
+    const c = clienteFalso();
+    const t = fabrica(c);
+    t.consentir();
+    assert.equal(resultadoMision(t, { journey: 'J-01', resultado, duracion_s: 5 }), false, String(resultado));
+    assert.deepEqual(c.llamadas, [], String(resultado));
+  }
+  for (const resultado of ['aprobada', 'no_cumple', 'no_es_lo_que_quiero']) {
+    const c = clienteFalso();
+    const t = fabrica(c);
+    t.consentir();
+    assert.equal(resultadoMision(t, { journey: 'J-01', resultado, duracion_s: 5 }), true, resultado);
+    assert.equal(c.capturas()[0].props.resultado, resultado);
+  }
+  // Un resultado sin duración válida sale igual, sin la duración.
+  const c = clienteFalso();
+  const t = fabrica(c);
+  t.consentir();
+  resultadoMision(t, { journey: 'J-01', resultado: 'aprobada', duracion_s: 'mucho' });
+  assert.deepEqual(c.capturas()[0].props, { journey: 'J-01', modo: 'mision', resultado: 'aprobada' });
+});
+
+test('configurar({ consentimiento }): una función da el consentimiento sin consentir(), y null vuelve a depender de consentir()', () => {
+  const c = clienteFalso();
+  const t = fabrica(c);
+  const s = t.rastrear(JOURNEY, 'ayuda');
+  s.alIniciar();
+  assert.equal(c.capturas().length, 0, 'sin función ni consentir(): nada');
+  t.configurar({ consentimiento: () => true });
+  assert.equal(t.consentido(), true);
+  s.alIniciar();
+  assert.equal(c.capturas().length, 1);
+  t.configurar({ consentimiento: null });
+  assert.equal(t.consentido(), false, 'sin función vale lo que se concedió con consentir(): nada');
+  s.alIniciar();
+  assert.equal(c.capturas().length, 1);
+  t.configurar({});
+  t.configurar({ consentimiento: undefined });
+  assert.equal(t.consentido(), false, 'undefined no cambia nada');
+  t.consentir();
+  s.alIniciar();
+  assert.equal(c.capturas().length, 2);
+  // Una función nueva reemplaza a la anterior.
+  t.configurar({ consentimiento: () => false });
+  s.alIniciar();
+  assert.equal(c.capturas().length, 2);
+});
