@@ -1,0 +1,5 @@
+# Test fixture for the Playwright runner (the real example is owned by T1).
+cvdd: 1
+contrato: bcdd/contrato.md
+roles: [vendedor, encargado, administracion]
+idioma: es

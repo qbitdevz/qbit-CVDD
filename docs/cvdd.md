@@ -138,6 +138,7 @@ sin_mision:                         # RN acordadas que no llevan journey, con su
   RN-01: "El límite lo fija Administración y J-01 lo usa como dato."
 entorno_mision: https://staging.example.com
 siembra: scripts/cvdd-siembra.mjs   # adaptador del proyecto (sección 7.2)
+produccion: https://app.example.com # URL(s) de producción: la siembra se niega a correr ahí (7.2)
 telemetria:
   proveedor: posthog               # o "ninguno"
   consentimiento: requerido
@@ -149,6 +150,8 @@ telemetria:
 - `sin_mision` es un mapa `RN-NN: motivo`. Cada entrada declara que esa regla no lleva journey y por qué
   (una regla que solo se ve en un proceso nocturno, o un dato que fija otro rol). Es el "motivo" que
   pide la sección 11.3, y es el bloque que lee `scripts/cobertura.mjs` de BCDD. Un motivo vacío no vale.
+- `produccion` es una URL o una lista de URLs de producción. También se puede pasar con la variable
+  `CVDD_URL_PRODUCCION` (separadas por coma o espacio). Ver la sección 7.2.
 
 ## 5. Formato de journey
 
@@ -279,6 +282,16 @@ Para no ensuciar staging, cada misión usa un **tenant efímero**:
 El adaptador es propio de cada proyecto porque depende de su stack. CVDD solo define su interfaz:
 `crear(journey) → { acceso, id }` y `descartar(id)`. El adaptador nunca puede ejecutarse contra
 producción: si la URL del entorno es la de producción, falla antes de crear nada.
+
+En la v0.1 la guarda funciona así:
+
+- Las URLs de producción salen de `produccion` en `cvdd.yaml` y de `CVDD_URL_PRODUCCION`.
+- Se comparan por nombre de host: otro esquema, puerto o mayúsculas siguen siendo producción.
+- Falla cerrada: si no hay ninguna URL de producción declarada, solo se permite un entorno local
+  (`localhost`, `127.0.0.0/8`, `::1`).
+- El runner envuelve todo adaptador y comprueba antes de `crear` y antes de `descartar`; el adaptador
+  del proyecto puede comprobar además por su cuenta.
+- El runner busca el adaptador en `CVDD_SIEMBRA` y, si no está, en `siembra` de `cvdd.yaml`.
 
 ### 7.3 Activación en el build
 

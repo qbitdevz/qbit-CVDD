@@ -5,9 +5,26 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "bin": { "cvdd": "./skills/cvdd/scripts/cvdd.mjs" },
-  "engines": { "node": ">=20" },
+  "bin": {
+    "cvdd": "./skills/cvdd/scripts/cvdd.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs \"skills/cvdd/tests/playwright/*.test.mjs\"",
+    "test:e2e": "playwright test -c ejemplos/distribuidora-norte/playwright.config.mjs",
+    "lint:ejemplo": "node skills/cvdd/scripts/cvdd.mjs lint ejemplos/distribuidora-norte"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.40"
+  },
+  "peerDependenciesMeta": {
+    "@playwright/test": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
   }
 }

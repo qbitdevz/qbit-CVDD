@@ -1,0 +1,74 @@
+// Pure translation of a journey (docs/cvdd.md §5) into the plan the Playwright runner executes
+// (mode `test`, §7). No Playwright import here, so it is unit-testable with node --test.
+
+// §5.2: `ancla` is the value of the data-cvdd-id attribute. Never a CSS class, element id or DOM path.
+export function selectorAncla(ancla) {
+  return `[data-cvdd-id="${String(ancla).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
+}
+
+// What contract text the journey covers, e.g. "REQ-03 · RN-02".
+export function citaContrato(journey) {
+  return [journey.contrato.req, ...journey.contrato.rn].join(' · ');
+}
+
+// Test title: cites the journey id and the REQ/RN it covers (acceptance tests that cite the contract).
+export function tituloTest(journey) {
+  return `${journey.id} · ${journey.titulo} · ${citaContrato(journey)}`;
+}
+
+// Start URL: the journey's `ruta` (default "/") resolved against the tenant `acceso` returned by the
+// seeding adapter. Query parameters of `acceso` (e.g. ?tenant=<id>) are kept unless `ruta` sets them.
+// Without `acceso` the ruta is used as is (Playwright resolves it against baseURL).
+export function urlInicio(ruta, acceso) {
+  const r = ruta ?? '/';
+  if (acceso === undefined || acceso === null) return r;
+  let base;
+  try {
+    base = new URL(acceso);
+  } catch {
+    throw new Error(`el acceso devuelto por la siembra no es una URL absoluta: «${acceso}»`);
+  }
+  const url = new URL(r, base);
+  for (const [k, v] of base.searchParams) if (!url.searchParams.has(k)) url.searchParams.set(k, v);
+  return url.href;
+}
+
+export function traducirJourney(journey) {
+  const pasos = journey.pasos.map((p, i) => ({
+    n: i + 1,
+    accion: p.evento,
+    ancla: p.ancla,
+    selector: selectorAncla(p.ancla),
+    ...(p.evento === 'cambio' ? { valor: String(p.valor) } : {}),
+    dice: p.dice,
+  }));
+  const comprobaciones = [];
+  for (const c of journey.comprobacion ?? []) {
+    for (const tipo of ['contiene', 'no_contiene']) {
+      if (typeof c[tipo] === 'string') {
+        comprobaciones.push({ n: comprobaciones.length + 1, tipo, ancla: c.ancla, selector: selectorAncla(c.ancla), texto: c[tipo] });
+      }
+    }
+  }
+  return {
+    id: journey.id,
+    titulo: tituloTest(journey),
+    cita: citaContrato(journey),
+    req: journey.contrato.req,
+    rn: [...journey.contrato.rn],
+    version: journey.contrato.version,
+    ruta: journey.ruta ?? '/',
+    pasos,
+    comprobaciones,
+  };
+}
+
+// Message shown when a check fails: it names the journey and the rule that stopped holding.
+export function mensajeComprobacion(plan, c) {
+  const que = c.tipo === 'contiene' ? 'tenía que contener' : 'no tenía que contener';
+  return `${plan.id} (${plan.cita}): «${c.ancla}» ${que} «${c.texto}» en pantalla. La regla ${plan.rn.join(', ')} ya no se cumple como el cliente la aprobó.`;
+}
+
+export function mensajePaso(plan, p, detalle) {
+  return `${plan.id} (${plan.cita}): paso ${p.n} — ${detalle} «${p.ancla}».`;
+}
