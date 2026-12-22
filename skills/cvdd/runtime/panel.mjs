@@ -1,6 +1,7 @@
 // Panel de la misión: lo que ve la persona después de los pasos (docs/cvdd.md §8). Solo DOM, siempre con textContent:
 // el texto del journey y lo que se vio en pantalla nunca se interpretan como HTML.
 import { PERSONA_MAX, validarPersona } from './nucleo.mjs';
+import './estilos-mision.css';
 import { TEXTOS_MISION as TEXTOS } from './textos-mision.mjs';
 
 function el(etiqueta, { texto, clase, ui, ...atributos } = {}, hijos = []) {

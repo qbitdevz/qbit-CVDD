@@ -62,6 +62,8 @@ export function principal(argv, env = process.env) {
     process.stderr.write(`CVDD: los journeys no son válidos, no se generó nada:\n${r.problemas.map((p) => `  · ${p}`).join('\n')}\n`);
     return 1;
   }
+  // Lo que no se entiende de los Cambios del contrato avisa por stderr y sigue (el JSON queda limpio en stdout).
+  for (const a of r.avisos) process.stderr.write(`CVDD: ${a}\n`);
   const json = `${JSON.stringify(r.bundle, null, 2)}\n`;
   if (a.salida) {
     mkdirSync(dirname(resolve(a.salida)), { recursive: true });
