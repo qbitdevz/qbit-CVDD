@@ -3,11 +3,11 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, ftruncateSync, openSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { construirInforme, formatearInforme } from '../../scripts/lib/informe.mjs';
 import { normalizarEventos } from '../../scripts/lib/friccion.mjs';
-import { registrarCorrida } from '../../scripts/playwright/publicacion.mjs';
+import { leerCorrida, registrarCorrida } from '../../scripts/playwright/publicacion.mjs';
 import { carpetaTemporal, copiarEjemplo, escribir, limpiar, RAIZ_REPO } from './helpers.mjs';
 
 afterEach(limpiar);
@@ -56,7 +56,7 @@ test('con eventos: el informe marca el paso lento (más del triple de la referen
   const { raiz, corridas, archivo } = proyectoConDatos();
   const eventos = { archivo: 'eventos.json', ...normalizarEventos({ results: export_() }) };
   const i = construirInforme(raiz, { eventos, corridas });
-  assert.deepEqual(i.friccion.eventos, { archivo: 'eventos.json', total: export_().length, cvdd: export_().length - 1, invalidos: 1 });
+  assert.deepEqual(i.friccion.eventos, { archivo: 'eventos.json', total: export_().length, cvdd: export_().length - 1, invalidos: 1, ilegibles: 0 });
   assert.deepEqual(i.friccion.umbrales, { tiempo: 3, abandono: 0.2, primerasMisiones: 5 });
   const marcados = i.friccion.porPaso.filter((f) => f.marcas.length).map((f) => [f.journey, f.paso, f.ancla, f.marcas]);
   assert.deepEqual(marcados, [['J-01', 1, 'btn-nuevo-pedido', ['tiempo']], ['J-01', 2, 'sel-comprador', ['abandono']]]);
@@ -80,7 +80,7 @@ test('el texto del informe con eventos: cada paso con fricción, de dónde sale 
   assert.ok(desde > 0, r.salida);
   assert.deepEqual(lineas.slice(desde, desde + 6), [
     `Fricción por paso (eventos: eventos.json · ${export_().length - 1} de CVDD, 1 que no se entendió; la referencia sale de las primeras 5 misiones y, hasta que las haya, de la última corrida en modo test):`,
-    '  ⚠ J-01 · paso 1 «btn-nuevo-pedido»: tarda 3500 ms (mediana de 3), 3,5 veces su referencia de 1000 ms (primeras misiones).',
+    '  ⚠ J-01 · paso 1 «btn-nuevo-pedido»: tarda 3500 ms (mediana de 3), más del triple de su referencia de 1000 ms (primeras misiones).',
     '  ⚠ J-01 · paso 2 «sel-comprador»: abandono de 33,3 % (2 de 6).',
     '  El otro paso con datos no pasa del triple de su referencia ni del 20 % de abandono.',
     '  Las referencias de J-01 · paso 2 y J-01 · paso 3 salen de corridas en modo test, más rápidas que una persona: son orientativas hasta que haya misiones.',
@@ -126,7 +126,7 @@ test('--json con --eventos: el mismo informe como datos; sin escribir nada en el
   assert.equal(r.codigo, 0);
   const i = JSON.parse(r.salida);
   assert.equal(i.cvdd, 1);
-  assert.deepEqual(i.friccion.eventos, { archivo: 'eventos.json', total: export_().length, cvdd: export_().length - 1, invalidos: 1 });
+  assert.deepEqual(i.friccion.eventos, { archivo: 'eventos.json', total: export_().length, cvdd: export_().length - 1, invalidos: 1, ilegibles: 0 });
   assert.deepEqual(i.friccion.porPaso.filter((f) => f.marcas.length).map((f) => [f.paso, f.marcas]), [[1, ['tiempo']], [2, ['abandono']]]);
   // Sin --eventos, la misma estructura con `eventos: null`.
   const sin = JSON.parse(cli([raiz, '--json', '--corridas', corridas]).salida);
@@ -171,4 +171,62 @@ test('una fricción marcada no cambia el código de salida: el informe sale con 
   assert.equal(cli([raiz, '--eventos', archivo, '--corridas', corridas]).codigo, 0);
   escribir(raiz, 'cvdd/cvdd.yaml', 'roles: [x]\n');
   assert.equal(cli([raiz, '--eventos', archivo, '--corridas', corridas]).codigo, 1, 'sin proyecto legible, 1');
+});
+
+// ── v0.4 endurecido (S12) ──────────────────────────────────────────────────────────────────────────────────────────────────────
+const textoCon = (raiz, corridas, eventos) => formatearInforme(construirInforme(raiz, { corridas, eventos: { archivo: 'e.json', ...normalizarEventos(eventos) } }));
+
+test('A5 · el texto dice «más del triple», nunca «3 veces» (3001 ms sobre 1000 ms no se lee como un 3)', () => {
+  const raiz = copiarEjemplo();
+  const ev = [...[1, 2, 3, 4, 5].map((i) => paso('mision', 1, 1000, i)), paso('ayuda', 1, 3001, 20)];
+  const texto = textoCon(raiz, join(carpetaTemporal(), 'nada'), ev);
+  assert.match(texto, /^ {2}⚠ J-01 · paso 1 «btn-nuevo-pedido»: tarda 3001 ms \(mediana de 1\), más del triple de su referencia de 1000 ms \(primeras misiones\)\.$/m);
+  assert.doesNotMatch(texto, /\d veces/);
+});
+
+test('M1 · con una referencia de menos de 100 ms el informe lo dice: se toma 100 ms como mínimo', () => {
+  const raiz = copiarEjemplo();
+  const ev = [...[1, 2, 3, 4, 5].map((i) => paso('mision', 1, 0, i)), paso('ayuda', 1, 450, 20)];
+  const texto = textoCon(raiz, join(carpetaTemporal(), 'nada'), ev);
+  assert.match(texto, /^ {2}⚠ J-01 · paso 1 «btn-nuevo-pedido»: tarda 450 ms \(mediana de 1\), más del triple de su referencia de 0 ms \(primeras misiones; se toma 100 ms como mínimo\)\.$/m);
+});
+
+test('A6 · una línea ilegible del archivo de eventos no corta el informe: se cuenta en la cabecera y en --json', () => {
+  const raiz = copiarEjemplo();
+  const archivo = join(carpetaTemporal(), 'eventos.jsonl');
+  writeFileSync(archivo, [JSON.stringify(abandono(2)), 'basura', JSON.stringify(abandono(2)), '{"event":'].join('\n'));
+  const r = cli([raiz, '--eventos', archivo, '--corridas', join(carpetaTemporal(), 'nada')]);
+  assert.equal(r.codigo, 0, r.error);
+  assert.match(r.salida, /^Fricción por paso \(eventos: eventos\.jsonl · 2 de CVDD, 0 que no se entendieron, 2 líneas que no se pudieron leer;/m);
+  assert.equal(JSON.parse(cli([raiz, '--json', '--eventos', archivo]).salida).friccion.eventos.ilegibles, 2);
+  // Una sola: en singular.
+  writeFileSync(archivo, [JSON.stringify(abandono(2)), 'basura'].join('\n'));
+  assert.match(cli([raiz, '--eventos', archivo]).salida, /1 de CVDD, 0 que no se entendieron, 1 línea que no se pudo leer;/);
+});
+
+test('A7 · --eventos con un archivo de más de 100 MB (en bytes) se rechaza antes de leerlo entero', () => {
+  const raiz = copiarEjemplo();
+  const grande = join(carpetaTemporal(), 'grande.json');
+  const fd = openSync(grande, 'w');
+  try { ftruncateSync(fd, 100 * 1024 * 1024 + 1); } finally { closeSync(fd); }
+  const r = cli([raiz, '--eventos', grande]);
+  assert.equal(r.codigo, 1);
+  assert.equal(r.salida, '');
+  assert.match(r.error, /No se pudo leer --eventos .*grande\.json: el archivo pesa más de 100 MB: exportá un período más corto/);
+});
+
+test('A8 · la referencia de las corridas es la de la última corrida que pasó, aunque la última de todas haya fallado; la publicación sigue mirando la última', () => {
+  const raiz = copiarEjemplo();
+  const corridas = join(carpetaTemporal(), 'c');
+  registrarCorrida({ dir: corridas, journey: 'J-01', huella: 'x', build: 'b1', resultado: 'passed', fecha: '2026-04-01T10:00:00.000Z', pasos: [{ ancla: 'btn-nuevo-pedido', ms: 100 }] });
+  registrarCorrida({ dir: corridas, journey: 'J-01', huella: 'x', build: 'b2', resultado: 'failed', fecha: '2026-04-02T10:00:00.000Z', pasos: [{ ancla: 'btn-nuevo-pedido', ms: 5 }] });
+  const i = construirInforme(raiz, { corridas });
+  assert.deepEqual(i.friccion.porPaso.map((f) => [f.paso, f.referencia]), [[1, { ms: 100, fuente: 'corridas', muestras: 1 }]]);
+  assert.equal(leerCorrida(corridas, 'J-01').resultado, 'failed', 'lo que mira la regla de publicación (§7.1) es la última corrida');
+  assert.equal(leerCorrida(corridas, 'J-01').build, 'b2');
+  // Una corrida que pasó después reemplaza a la anterior que pasó.
+  registrarCorrida({ dir: corridas, journey: 'J-01', huella: 'x', build: 'b3', resultado: 'passed', fecha: '2026-04-03T10:00:00.000Z', pasos: [{ ancla: 'btn-nuevo-pedido', ms: 250 }] });
+  assert.equal(construirInforme(raiz, { corridas }).friccion.porPaso[0].referencia.ms, 250);
+  // La carpeta de corridas sigue teniendo solo lo que tenía: nada que no sea de una corrida de un journey (J-NN.json) y su copia «.ok».
+  assert.deepEqual(readdirSync(corridas).sort(), ['J-01.json', 'J-01.ok.json']);
 });

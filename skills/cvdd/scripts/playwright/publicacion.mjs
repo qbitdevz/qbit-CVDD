@@ -26,8 +26,17 @@ export function registrarCorrida({ dir, journey, huella, build, resultado, fecha
   const ruta = join(dir, `${journey}.json`);
   const temporal = `${ruta}.${process.pid}.tmp`;
   const tiempos = pasosValidos(pasos);
-  writeFileSync(temporal, `${JSON.stringify({ cvdd: 1, journey, build: build ?? null, huella, resultado, fecha, ...(tiempos.length ? { pasos: tiempos } : {}) }, null, 2)}\n`);
+  const texto = `${JSON.stringify({ cvdd: 1, journey, build: build ?? null, huella, resultado, fecha, ...(tiempos.length ? { pasos: tiempos } : {}) }, null, 2)}\n`;
+  writeFileSync(temporal, texto);
   renameSync(temporal, ruta);
+  // La última corrida que pasó se guarda aparte (`J-NN.ok.json`): la regla de publicación mira siempre la última de todas, pero la referencia
+  // de tiempo del informe de fricción no se pierde porque la corrida siguiente haya fallado.
+  if (resultado === 'passed') {
+    const rutaOk = join(dir, `${journey}.ok.json`);
+    const temporalOk = `${rutaOk}.${process.pid}.tmp`;
+    writeFileSync(temporalOk, texto);
+    renameSync(temporalOk, rutaOk);
+  }
   return ruta;
 }
 
@@ -40,6 +49,17 @@ export function leerCorrida(dir, journey) {
   } catch {
     return null;
   }
+}
+
+// La última corrida de un journey que pasó (aunque después haya fallado otra), o null. Sirve de referencia de tiempo; no habilita ninguna misión.
+export function leerCorridaQuePaso(dir, journey) {
+  if (typeof journey !== 'string' || !RE_ID_JOURNEY.test(journey)) return null;
+  try {
+    const c = JSON.parse(readFileSync(join(dir, `${journey}.ok.json`), 'utf8'));
+    if (c?.cvdd === 1 && c.journey === journey && c.resultado === 'passed') return c;
+  } catch { /* sin copia: puede ser una carpeta de una versión anterior */ }
+  const ultima = leerCorrida(dir, journey);
+  return ultima?.resultado === 'passed' ? ultima : null;
 }
 
 // `journeys`: entradas del bundle de validación ({ id, huella }). → [{ id, ok, motivo? }], uno por journey.

@@ -10,7 +10,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { RE_ID_JOURNEY } from './lib/journey.mjs';
-import { EventosError, leerEventos } from './lib/friccion.mjs';
+import { EventosError, leerEventos, MAX_BYTES } from './lib/friccion.mjs';
 import { construirInforme, formatearInforme } from './lib/informe.mjs';
 import { formatear, lintProyecto } from './lib/lint.mjs';
 import { sellar } from './lib/sellar.mjs';
@@ -67,7 +67,10 @@ if (cmd === '-h' || cmd === '--help') {
   let eventos = null;
   if (archivoEventos !== undefined) {
     try {
-      eventos = { archivo: basename(archivoEventos), ...leerEventos(readFileSync(resolve(archivoEventos), 'utf8')) };
+      const ruta = resolve(archivoEventos);
+      // El tope se mira antes de leer: un archivo enorme no se carga entero en memoria para rechazarlo.
+      if (statSync(ruta).size > MAX_BYTES) throw new EventosError('el archivo pesa más de 100 MB: exportá un período más corto');
+      eventos = { archivo: basename(archivoEventos), ...leerEventos(readFileSync(ruta, 'utf8')) };
     } catch (e) {
       process.stderr.write(`✖ No se pudo leer --eventos ${archivoEventos}: ${e instanceof EventosError ? e.message : (e.code ?? e.message)}\n`);
       process.exit(1);

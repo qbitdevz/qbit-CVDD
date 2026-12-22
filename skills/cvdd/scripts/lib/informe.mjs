@@ -8,7 +8,7 @@
 //     eventos el informe dice qué no puede calcular y muestra la referencia que hay.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { dirCorridas, leerCorrida } from '../playwright/publicacion.mjs';
+import { dirCorridas, leerCorridaQuePaso } from '../playwright/publicacion.mjs';
 import { calcularFriccion, UMBRAL_ABANDONO, UMBRAL_TIEMPO, PRIMERAS_MISIONES } from './friccion.mjs';
 import { cargarFuente, resolverRegla } from './fuente.mjs';
 import { cargarConfig, cargarJourneys } from './journey.mjs';
@@ -77,12 +77,12 @@ function leerResultados(raiz, fuente) {
   return { resultados, ilegibles };
 }
 
-// Los tiempos por paso de la última corrida en modo test que pasó de cada journey: Map journey → [{ ancla, ms }].
+// Los tiempos por paso de la última corrida en modo test que pasó de cada journey (aunque después haya una que falló): Map journey → [{ ancla, ms }].
 function tiemposDeLasCorridas(dir, journeys) {
   const mapa = new Map();
   for (const j of journeys) {
-    const c = leerCorrida(dir, j.id);
-    if (c?.resultado === 'passed' && Array.isArray(c.pasos)) mapa.set(j.id, c.pasos);
+    const c = leerCorridaQuePaso(dir, j.id);
+    if (Array.isArray(c?.pasos)) mapa.set(j.id, c.pasos);
   }
   return mapa;
 }
@@ -129,7 +129,7 @@ export function construirInforme(raiz, { eventos = null, corridas = null } = {})
       porPaso: porPaso.porPaso,
       porJourney: porPaso.porJourney,
       umbrales: porPaso.umbrales,
-      eventos: eventos ? { archivo: eventos.archivo, total: eventos.total, cvdd: eventos.cvdd, invalidos: eventos.invalidos } : null,
+      eventos: eventos ? { archivo: eventos.archivo, total: eventos.total, cvdd: eventos.cvdd, invalidos: eventos.invalidos, ilegibles: eventos.ilegibles ?? 0 } : null,
     },
     ilegibles,
     // El vencimiento ya está en «Vencidos»: no se repite como error.
@@ -140,7 +140,6 @@ export function construirInforme(raiz, { eventos = null, corridas = null } = {})
 
 // El 33,3 que se lee en el informe: un decimal, con coma, sin cero de más.
 const porcentaje = (p) => `${String(Math.round(p * 1000) / 10).replace('.', ',')} %`;
-const veces = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
 const donde = (f) => `${f.journey} · paso ${f.paso}`;
 const unirY = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} y ${items.at(-1)}` : items[0]);
 
@@ -156,12 +155,15 @@ function lineasPorPaso({ eventos, porPaso, porJourney, umbrales }) {
     ];
   }
   const invalidos = eventos.invalidos === 1 ? '1 que no se entendió' : `${eventos.invalidos} que no se entendieron`;
-  const lineas = [`Fricción por paso (eventos: ${eventos.archivo} · ${eventos.cvdd} de CVDD, ${invalidos}; la referencia sale de las primeras ${umbrales.primerasMisiones} misiones y, hasta que las haya, de la última corrida en modo test):`];
+  const ilegibles = eventos.ilegibles > 0 ? `, ${eventos.ilegibles === 1 ? '1 línea que no se pudo leer' : `${eventos.ilegibles} líneas que no se pudieron leer`}` : '';
+  const lineas = [`Fricción por paso (eventos: ${eventos.archivo} · ${eventos.cvdd} de CVDD, ${invalidos}${ilegibles}; la referencia sale de las primeras ${umbrales.primerasMisiones} misiones y, hasta que las haya, de la última corrida en modo test):`];
   const marcados = porPaso.filter((f) => f.marcas.length);
   for (const f of marcados) {
     const partes = [];
     if (f.marcas.includes('tiempo')) {
-      partes.push(`tarda ${f.observado.ms} ms (mediana de ${f.observado.muestras}), ${veces(f.veces)} veces su referencia de ${f.referencia.ms} ms (${f.referencia.fuente === 'misiones' ? 'primeras misiones' : 'corridas en modo test, más rápidas que una persona'})`);
+      const fuente = f.referencia.fuente === 'misiones' ? 'primeras misiones' : 'corridas en modo test, más rápidas que una persona';
+      const piso = f.referenciaUsada > f.referencia.ms ? `; se toma ${f.referenciaUsada} ms como mínimo` : '';
+      partes.push(`tarda ${f.observado.ms} ms (mediana de ${f.observado.muestras}), más del triple de su referencia de ${f.referencia.ms} ms (${fuente}${piso})`);
     }
     if (f.marcas.includes('abandono')) partes.push(`abandono de ${porcentaje(f.abandono.porcentaje)} (${f.abandono.abandonaron} de ${f.abandono.llegaron})`);
     lineas.push(`  ⚠ ${donde(f)} «${f.ancla}»: ${partes.join('; ')}.`);

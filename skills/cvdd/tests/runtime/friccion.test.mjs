@@ -3,7 +3,7 @@
 // sobre datos: sin red ni navegador. Los eventos son lo que exporta PostHog.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calcularFriccion, leerEventos, mediana, normalizarEventos, PRIMERAS_MISIONES, UMBRAL_ABANDONO, UMBRAL_TIEMPO } from '../../scripts/lib/friccion.mjs';
+import { calcularFriccion, leerEventos, mediana, normalizarEventos, PISO_REFERENCIA_MS, PRIMERAS_MISIONES, UMBRAL_ABANDONO, UMBRAL_TIEMPO } from '../../scripts/lib/friccion.mjs';
 
 const JOURNEYS = [{ id: 'J-01', pasos: [{ ancla: 'a1' }, { ancla: 'a2' }, { ancla: 'a3' }] }];
 const t = (n) => new Date(Date.UTC(2026, 3, 1, 12, 0, n)).toISOString();
@@ -146,4 +146,53 @@ test('sin eventos: solo la referencia de las corridas; sin nada, ninguna fila', 
 test('un paso de un journey que ya no está en el proyecto igual se informa, con la ancla que traía el evento', () => {
   const r = calcularFriccion({ journeys: [], corridas: new Map(), eventos: normalizarEventos([paso('J-09', 'ayuda', 2, 100), abandono('J-09', 2)]).eventos });
   assert.deepEqual([fila(r, 'J-09', 2).ancla, fila(r, 'J-09', 2).abandono.porcentaje], ['a2', 0.5]);
+});
+
+// ── v0.4 endurecido (S12) ──────────────────────────────────────────────────────────────────────────────────────────────────────
+test('M1 · una referencia menor de 100 ms se toma como 100 ms para la regla del triple: una de 0 ms no deja de marcar la fricción', () => {
+  assert.equal(PISO_REFERENCIA_MS, 100);
+  const marcas = (referencia, observado) => {
+    const ev = normalizarEventos([...[1, 2, 3, 4, 5].map((i) => paso('J-01', 'mision', 1, referencia, i)), ...[10, 11, 12].map((i) => paso('J-01', 'ayuda', 1, observado, i))]).eventos;
+    return fila(calcularFriccion({ journeys: JOURNEYS, corridas: new Map(), eventos: ev }), 'J-01', 1);
+  };
+  for (const referencia of [0, 1, 50, 99]) {
+    assert.deepEqual(marcas(referencia, 301).marcas, ['tiempo'], `referencia ${referencia} ms, observado 301`);
+    assert.deepEqual(marcas(referencia, 300).marcas, [], `referencia ${referencia} ms, observado 300: justo el triple de 100`);
+  }
+  assert.deepEqual(marcas(100, 301).marcas, ['tiempo']);
+  assert.deepEqual(marcas(100, 300).marcas, []);
+  // Desde 100 ms vale la referencia real.
+  assert.deepEqual(marcas(120, 361).marcas, ['tiempo']);
+  assert.deepEqual(marcas(120, 360).marcas, []);
+  const cero = marcas(0, 450);
+  assert.deepEqual(cero.referencia, { ms: 0, fuente: 'misiones', muestras: 5 }, 'se informa la referencia real');
+  assert.equal(cero.referenciaUsada, 100);
+  assert.equal(cero.veces, 4.5);
+  assert.equal(marcas(120, 361).referenciaUsada, 120);
+  // De las corridas en modo test, igual.
+  const corridas = new Map([['J-01', [{ ancla: 'a1', ms: 0 }]]]);
+  const c = calcularFriccion({ journeys: JOURNEYS, corridas, eventos: normalizarEventos([paso('J-01', 'ayuda', 1, 400)]).eventos });
+  assert.deepEqual(fila(c, 'J-01', 1).marcas, ['tiempo']);
+  // Sin observado no hay nada que comparar.
+  assert.equal(fila(calcularFriccion({ journeys: JOURNEYS, corridas, eventos: null }), 'J-01', 1).referenciaUsada, null);
+});
+
+test('A6 · una línea mala de un archivo con un evento por línea no tira el archivo: se cuenta como ilegible y las demás valen', () => {
+  const bueno = JSON.stringify(inicio('J-01'));
+  const r = leerEventos(`${bueno}\nesto no es json\n${bueno}\n{"event": \n\n${bueno}\n`);
+  assert.equal(r.eventos.length, 3);
+  assert.equal(r.ilegibles, 2);
+  assert.equal(r.total, 3);
+  assert.equal(leerEventos(`${bueno}\n${bueno}`).ilegibles, 0);
+  assert.equal(leerEventos(JSON.stringify([inicio('J-01')])).ilegibles, 0);
+  // Si ninguna línea se entiende, no es un archivo de eventos.
+  assert.throws(() => leerEventos('uno\ndos\ntres'), (e) => e.name === 'EventosError' && /no es JSON ni un evento JSON por línea/.test(e.message));
+});
+
+test('A7 · el tope de tamaño cuenta bytes, no caracteres', () => {
+  const doble = JSON.stringify([{ event: '$x', properties: { a: 'é'.repeat(40) } }]);
+  assert.ok(Buffer.byteLength(doble) > doble.length, 'la prueba necesita caracteres de más de un byte');
+  assert.doesNotThrow(() => leerEventos(doble, { maxBytes: Buffer.byteLength(doble) }));
+  assert.throws(() => leerEventos(doble, { maxBytes: doble.length + 5 }), (e) => e.name === 'EventosError' && /pesa más de 100 MB: exportá un período más corto/.test(e.message));
+  assert.doesNotThrow(() => leerEventos(doble));
 });

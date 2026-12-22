@@ -6,7 +6,8 @@
 //     ese paso en las primeras 5 misiones (por fecha) y, mientras no haya misiones, la de la última corrida en modo test que pasó. Las
 //     corridas automáticas son más rápidas que una persona: se dice de dónde sale la referencia.
 //   · Observado: la mediana del tiempo del paso en el resto de los eventos (las demás misiones y los tours). Se marca `tiempo` si es
-//     más del triple de la referencia.
+//     más del triple de la referencia. Una referencia de menos de 100 ms (`PISO_REFERENCIA_MS`) se toma como 100 ms: con una de 0 ms
+//     nada podría marcarse nunca, y por debajo de eso la diferencia es ruido de medición. Se informa la referencia real y la usada.
 //   · Abandono de un paso: de quienes llegaron a él (lo hicieron o lo dejaron), cuántos lo dejaron. Se marca `abandono` si es más del 20%.
 import { RESULTADOS } from '../../runtime/nucleo.mjs';
 import { EVENTOS, TIPOS } from '../../runtime/telemetria.mjs';
@@ -14,7 +15,8 @@ import { EVENTOS, TIPOS } from '../../runtime/telemetria.mjs';
 export const UMBRAL_TIEMPO = 3;
 export const UMBRAL_ABANDONO = 0.2;
 export const PRIMERAS_MISIONES = 5;
-const MAX_BYTES = 100 * 1024 * 1024;
+export const PISO_REFERENCIA_MS = 100;
+export const MAX_BYTES = 100 * 1024 * 1024;
 
 export class EventosError extends Error {
   constructor(mensaje) {
@@ -88,23 +90,26 @@ export function normalizarEventos(datos) {
   return { eventos, total: lista.length, cvdd, invalidos };
 }
 
-// El texto de un archivo exportado de PostHog → igual que normalizarEventos. Lanza EventosError con el motivo.
-export function leerEventos(texto) {
+// El texto de un archivo exportado de PostHog → igual que normalizarEventos, más `ilegibles`: cuántas líneas de un archivo con un evento por
+// línea no se pudieron leer (no es un error: las demás valen). Lanza EventosError con el motivo.
+// `maxBytes`: el tope de tamaño, en bytes (no en caracteres).
+export function leerEventos(texto, { maxBytes = MAX_BYTES } = {}) {
   const t = String(texto).replace(/^﻿/, '');
   if (t.trim() === '') throw new EventosError('el archivo está vacío');
-  if (t.length > MAX_BYTES) throw new EventosError('el archivo pesa más de 100 MB: exportá un período más corto');
+  if (Buffer.byteLength(t, 'utf8') > maxBytes) throw new EventosError('el archivo pesa más de 100 MB: exportá un período más corto');
   let datos;
+  let ilegibles = 0;
   try {
     datos = JSON.parse(t);
   } catch (e) {
     const lineas = t.split(/\r?\n/).filter((l) => l.trim());
-    try {
-      datos = lineas.map((l) => JSON.parse(l));
-    } catch {
-      throw new EventosError(`no es JSON ni un evento JSON por línea (${e.message})`);
+    datos = [];
+    for (const l of lineas) {
+      try { datos.push(JSON.parse(l)); } catch { ilegibles++; }
     }
+    if (!datos.length) throw new EventosError(`no es JSON ni un evento JSON por línea (${e.message})`);
   }
-  return normalizarEventos(datos);
+  return { ...normalizarEventos(datos), ilegibles };
 }
 
 const compararPorFecha = (a, b) => (a.instante ?? Infinity) - (b.instante ?? Infinity) || a.orden - b.orden;
@@ -115,7 +120,8 @@ const compararPorFecha = (a, b) => (a.instante ?? Infinity) - (b.instante ?? Inf
 //   eventos   la lista `eventos` de normalizarEventos, o null si no hay.
 // → { umbrales, porPaso, porJourney }. `porPaso`: una fila por paso con datos, ordenada por journey y paso:
 //   { journey, paso, ancla, referencia: { ms, fuente: 'misiones' | 'corridas', muestras } | null, observado: { ms, muestras } | null,
-//     veces: observado / referencia | null, abandono: { llegaron, abandonaron, porcentaje } | null, marcas: ['tiempo', 'abandono'] }.
+//     referenciaUsada: la referencia con el piso de 100 ms (null sin observado), veces: observado / referenciaUsada | null,
+//     abandono: { llegaron, abandonaron, porcentaje } | null, marcas: ['tiempo', 'abandono'] }.
 export function calcularFriccion({ journeys, corridas = new Map(), eventos = null }) {
   const lista = eventos ?? [];
   const claves = new Map(); // "J-01#2" → { journey, paso, ancla }
@@ -146,16 +152,18 @@ export function calcularFriccion({ journeys, corridas = new Map(), eventos = nul
     const usadas = new Set(misiones);
     const resto = hechos.filter((e) => !usadas.has(e));
     const observado = resto.length ? { ms: mediana(resto.map((e) => e.ms)), muestras: resto.length } : null;
-    const veces = referencia && referencia.ms > 0 && observado ? observado.ms / referencia.ms : null;
+    // La referencia que se usa para la regla del triple: nunca menos de PISO_REFERENCIA_MS.
+    const referenciaUsada = referencia && observado ? Math.max(referencia.ms, PISO_REFERENCIA_MS) : null;
+    const veces = referenciaUsada !== null ? observado.ms / referenciaUsada : null;
 
     const abandonaron = delPaso.filter((e) => e.evento === EVENTOS.abandonado).length;
     const llegaron = abandonaron + hechos.length;
     const abandono = llegaron ? { llegaron, abandonaron, porcentaje: abandonaron / llegaron } : null;
 
     const marcas = [];
-    if (veces !== null && observado.ms > UMBRAL_TIEMPO * referencia.ms) marcas.push('tiempo');
+    if (referenciaUsada !== null && observado.ms > UMBRAL_TIEMPO * referenciaUsada) marcas.push('tiempo');
     if (abandono && abandono.abandonaron > UMBRAL_ABANDONO * abandono.llegaron) marcas.push('abandono');
-    if (referencia || observado || abandono) filas.push({ journey, paso, ancla, referencia, observado, veces, abandono, marcas });
+    if (referencia || observado || abandono) filas.push({ journey, paso, ancla, referencia, referenciaUsada, observado, veces, abandono, marcas });
   }
   filas.sort((a, b) => (a.journey < b.journey ? -1 : a.journey > b.journey ? 1 : a.paso - b.paso));
 
