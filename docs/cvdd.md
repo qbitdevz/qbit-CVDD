@@ -618,7 +618,9 @@ La sesión descarta los espacios al terminar, y termina así:
   hace lo mismo. Ese espacio nunca devolvió su id, así que CVDD no lo puede descartar: hay que revisarlo a mano (si
   la creación vuelve mientras se descarta, también se descarta, y entonces el aviso lo dice y no pide revisar nada:
   `Se dejó de esperar (SIGTERM): se descartaron 2 espacios de prueba, incluido el de la misión J-02: su creación
-  estaba en curso, volvió tarde y también se descartó. No hay nada que revisar a mano.`). Una vez entregados los enlaces, las tres señales
+  estaba en curso, volvió tarde y también se descartó. No hay nada que revisar a mano.`; si además falló el descarte de
+  otro espacio, en vez de esa última frase nombra los que quedaron: `…, pero no se pudo descartar 1 espacio de prueba
+  (J-01-1): revisalo y borralo a mano en el entorno de pruebas.`). Una vez entregados los enlaces, las tres señales
   hacen lo mismo: descartan y salen con 0.
 - Cada creación tiene un **tiempo máximo**: 120 segundos por defecto, o el de `--max-segundos-crear S` o de la
   variable `CVDD_CREAR_MAX_S` (un número de segundos de 0.001 o más —el mínimo, 1 ms— y hasta 2147483, con decimales si hace falta:

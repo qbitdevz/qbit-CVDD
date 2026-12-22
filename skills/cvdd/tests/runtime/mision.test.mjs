@@ -249,7 +249,7 @@ test('--journey: elige una de dos misiones listas y crea un solo espacio', async
   assert.deepEqual(sesion.enlaces.map((e) => e.id), ['J-02']);
   assert.deepEqual(creados, ['J-02'], 'un solo espacio, el de J-02');
   assert.equal(new URL(sesion.enlaces[0].url).searchParams.get('cvdd'), 'J-02');
-  assert.deepEqual(await sesion.descartar(), { descartados: 1, errores: [] });
+  assert.deepEqual(await sesion.descartar(), { descartados: 1, errores: [], fallidos: [] });
   assert.equal(demo.url.startsWith('http'), true);
 });
 
@@ -281,9 +281,9 @@ test('abrirSesion: crea un espacio efímero con los datos del journey y lo desca
   const datos = await (await fetch(`${demo.url}/api/tenants/${tenant}`)).json();
   assert.equal(datos.comprador.credito_disponible, 50000);
   const r = await sesion.descartar();
-  assert.deepEqual(r, { descartados: 1, errores: [] });
+  assert.deepEqual(r, { descartados: 1, errores: [], fallidos: [] });
   assert.equal((await fetch(`${demo.url}/api/tenants/${tenant}`)).status, 404);
-  assert.deepEqual(await sesion.descartar(), { descartados: 0, errores: [] }, 'descartar dos veces no repite nada');
+  assert.deepEqual(await sesion.descartar(), { descartados: 0, errores: [], fallidos: [] }, 'descartar dos veces no repite nada');
 });
 
 test('abrirSesion: contra producción no carga la siembra ni crea nada', async () => {

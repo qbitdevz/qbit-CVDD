@@ -489,3 +489,18 @@ test('D2: cerrar una entrada que es un pipe tampoco termina la sesión, pero esc
   assert.equal(q.lineas().filter((l) => l.startsWith('DESCARTAR ')).length, 2);
   assert.equal(existsSync(q.log), true);
 });
+
+// Review review-4ec753b61790453c (R4): «No hay nada que revisar a mano» solo si ningún otro descarte falló.
+test('S9: la creación tardía se descarta pero falla el descarte de otro espacio: no dice que no hay nada que revisar', async () => {
+  const p = proyecto();
+  const r = lanzar(p, { extra: { CVDD_SIEMBRA_MS: '100', CVDD_SIEMBRA_LENTA: 'J-02=900', CVDD_DESCARTE_MS: '1500', CVDD_DESCARTE_FALLA: 'J-01' } });
+  await esperar(() => p.lineas().includes('CREANDO J-02'), 'J-02 en curso');
+  await pausa(100);
+  r.hijo.kill('SIGTERM');
+  const { codigo } = await r.cierre;
+  assert.equal(codigo, 1, r.error);
+  const l = p.lineas();
+  assert.ok(l.includes('DESCARTAR J-02-2') && l.includes('FALLO DESCARTAR J-01-1'), l.join('\n'));
+  assert.doesNotMatch(r.error, /No hay nada que revisar a mano/);
+  assert.match(r.error, /no se pudo descartar 1 espacio de prueba \(J-01-1\): revisalo y borralo a mano en el entorno de pruebas/);
+});

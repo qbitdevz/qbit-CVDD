@@ -157,6 +157,8 @@ export class SesionInterrumpida extends Error {
     this.sinConfirmar = sinConfirmar;
     this.agotado = agotado;
     this.tardioDescartado = false;
+    // Ids de los espacios cuyo descarte falló: quedan para revisar a mano aunque la creación tardía se haya descartado.
+    this.sinDescartar = [];
   }
 }
 
@@ -207,6 +209,7 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
   let descarteCerrado = false;
   const descartar = async () => {
     const errores = [];
+    const fallidos = [];
     let descartados = 0;
     while (creados.length) {
       const id = creados.pop();
@@ -216,10 +219,11 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
         if (tardio?.id === id) tardio.descartado = true;
       } catch (e) {
         errores.push(`no se pudo descartar el espacio ${id}: ${e.message}`);
+        fallidos.push(id);
       }
     }
     descarteCerrado = true;
-    return { descartados, errores };
+    return { descartados, errores, fallidos };
   };
 
   try {
@@ -248,11 +252,12 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
     if (signal?.aborted) throw new SesionInterrumpida();
   } catch (e) {
     alDescartar?.();
-    const { descartados, errores } = await descartar();
+    const { descartados, errores, fallidos } = await descartar();
     for (const x of errores) console.warn(`CVDD: ${x}`);
     if (e instanceof SesionInterrumpida) {
       e.descartados = descartados;
       e.tardioDescartado = tardio?.descartado === true;
+      e.sinDescartar = fallidos.map(String);
     }
     throw e;
   }
@@ -417,7 +422,11 @@ async function principal(argv) {
       const causa = e.agotado !== null ? `La creación de la misión ${e.sinConfirmar} no respondió en ${e.agotado} s` : `Se dejó de esperar (${abandonoPor})`;
       const motivo = e.agotado !== null ? 'su creación volvió tarde y también se descartó' : 'su creación estaba en curso, volvió tarde y también se descartó';
       const cual = e.agotado !== null ? 'esa misión' : `la misión ${e.sinConfirmar}`;
-      process.stderr.write(`${causa}: ${descartaron(e.descartados)}, incluido el de ${cual}: ${motivo}. No hay nada que revisar a mano.\n`);
+      const n = e.sinDescartar.length;
+      const cierre = n
+        ? `, pero no se pudo descartar ${n === 1 ? '1 espacio de prueba' : `${n} espacios de prueba`} (${e.sinDescartar.join(', ')}): ${n === 1 ? 'revisalo y borralo' : 'revisalos y borralos'} a mano en el entorno de pruebas.`
+        : '. No hay nada que revisar a mano.';
+      process.stderr.write(`${causa}: ${descartaron(e.descartados)}, incluido el de ${cual}: ${motivo}${cierre}\n`);
     } else if (e instanceof SesionInterrumpida && e.agotado !== null) {
       // La creación no respondió a tiempo: igual que una abandonada, puede existir y no se puede descartar.
       forzarSalida = true;
