@@ -228,6 +228,37 @@ test('entornos_validacion no puede incluir producción ni ser otra cosa que una 
   }
 });
 
+// S9: nombres de producción con un número pegado, ancho completo o caracteres de ancho cero. Se normaliza con NFKC, se
+// quitan los de ancho cero y se corta también entre letra y número; una palabra de producción pegada a otra palabra
+// (`prodeu`, `liveeu`) no se detecta (no se puede cortar sin falsos positivos como `product`).
+test('S9: pareceProduccion detecta nombres con número pegado, ancho completo y ancho cero', () => {
+  const produccion = [
+    'prod1', 'live2', 'prd1', 'production2', 'eu-production1', 'produccion1', 'producción1', 'produccio\u0301n2', '1prod', 'eu1prod2',
+    '\uff50\uff52\uff4f\uff44', '\uff30\uff32\uff2f\uff24\uff11', 'pr\u200bod', 'pr\u200cod', 'pr\u200dod', 'pr\u2060od', 'pr\ufeffod', 'li\u200bve-eu', '\u200bprod',
+  ];
+  for (const valor of produccion) {
+    assert.equal(pareceProduccion(valor), true, JSON.stringify(valor));
+    assert.match(leerEntornosValidacion([valor]).problema, /no puede incluir producción/, JSON.stringify(valor));
+  }
+  const pruebas = ['preprod', 'uat', 'qa-2', 'delivery', 'olive', 'product', 'prodeu', 'liveeu', 'producto', 'uat1', 'staging-2'];
+  for (const valor of pruebas) {
+    assert.equal(pareceProduccion(valor), false, valor);
+    assert.deepEqual(leerEntornosValidacion([valor]), { lista: [valor] }, valor);
+  }
+});
+
+test('S9: el build rechaza validacion para prod1, live2, prd1, production2, ｐｒｏｄ y pr\u200bod', async () => {
+  for (const mode of ['prod1', 'live2', 'prd1', 'production2', 'eu-production1', '\uff50\uff52\uff4f\uff44', 'pr\u200bod']) {
+    const dir = proyectoMinimo();
+    await assert.rejects(
+      compilar(dir, { plugins: [cvdd({ raiz: dir, modo: 'validacion', env: BUILD })], mode, centinela: true }),
+      /CVDD_MODO=validacion no se puede compilar para producción/,
+      JSON.stringify(mode),
+    );
+    intacta(dir);
+  }
+});
+
 // A1: la lista de cvdd.yaml usa la misma regla de nombres de producción que el build (journey.mjs, una sola definición).
 const NOMBRES_DE_PRODUCCION = ['production-eu', 'prod-eu', 'live-eu', 'prod_us', 'PRODUCTION_EU', 'produccio\u0301n', 'producci\u00f3n', ' Prod-EU ', 'PRD.us'];
 

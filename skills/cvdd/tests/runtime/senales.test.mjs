@@ -1,13 +1,13 @@
 // `mision.mjs sesion` y las señales (docs/cvdd.md §7.2, §11.1): los espacios de prueba se descartan con Ctrl+C
-// (SIGINT), SIGTERM o SIGHUP en cualquier momento —también mientras se siembra— y cerrar la entrada no termina la
-// sesión cuando no es una terminal. Se corre el CLI de verdad con un adaptador lento que deja registro.
+// (SIGINT), SIGTERM o SIGHUP en cualquier momento —también mientras se siembra: SIGTERM y SIGHUP abandonan al instante,
+// SIGINT espera una vez— y cerrar la entrada no termina la sesión cuando no es una terminal. Se corre el CLI de verdad con un adaptador lento que deja registro.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { construirBundle } from '../../scripts/bundle/bundle.mjs';
-import { maxHorasSesion } from '../../scripts/mision.mjs';
+import { maxHorasSesion, maxSegundosCrear } from '../../scripts/mision.mjs';
 import { registrarCorrida } from '../../scripts/playwright/publicacion.mjs';
 import { carpetaTemporal, copiarEjemplo, escribir, journeyYaml, limpiar, RAIZ_REPO } from './helpers.mjs';
 
@@ -42,7 +42,9 @@ function lanzar(p, { stdin = 'pipe', extra = {}, args = [] } = {}) {
   const r = { hijo, salida: '', error: '' };
   hijo.stdout.on('data', (d) => { r.salida += d; });
   hijo.stderr.on('data', (d) => { r.error += d; });
-  r.cierre = new Promise((ok) => hijo.on('close', (codigo, senal) => ok({ codigo, senal })));
+  // Un proceso que no termina (una señal que no se atendió) no cuelga la prueba: a los 30 s se lo mata y la prueba falla.
+  const reloj = setTimeout(() => hijo.kill('SIGKILL'), 30_000);
+  r.cierre = new Promise((ok) => hijo.on('close', (codigo, senal) => { clearTimeout(reloj); ok({ codigo, senal }); }));
   return r;
 }
 
@@ -73,15 +75,47 @@ test('D2: una señal a mitad de la siembra descarta lo ya creado y lo que estaba
   assert.equal(r.error, `${avisoParada('SIGINT')}Interrumpido (SIGINT) antes de entregar los enlaces: se descartaron 2 espacios de prueba.\n`);
 });
 
-test('D2: una señal con el primer espacio todavía en curso lo descarta cuando vuelve', async () => {
+test('D2: SIGINT con el primer espacio todavía en curso lo descarta cuando vuelve', async () => {
   const p = proyecto();
   const r = lanzar(p);
   await esperar(() => p.lineas().includes('CREANDO J-01'), 'J-01 en curso');
-  r.hijo.kill('SIGTERM');
+  r.hijo.kill('SIGINT');
   const { codigo } = await r.cierre;
   assert.equal(codigo, 1, r.error);
   assert.deepEqual(p.lineas().filter((l) => /^(CREAR|DESCARTAR) /.test(l)), ['CREAR J-01-1', 'DESCARTAR J-01-1']);
-  assert.equal(r.error, `${avisoParada('SIGTERM')}Interrumpido (SIGTERM) antes de entregar los enlaces: se descartó 1 espacio de prueba.\n`);
+  assert.equal(r.error, `${avisoParada('SIGINT')}Interrumpido (SIGINT) antes de entregar los enlaces: se descartó 1 espacio de prueba.\n`);
+});
+
+// S9: una sola SIGTERM o SIGHUP (docker stop, timeout, cancelar un CI: a los pocos segundos viene SIGKILL) no espera a la
+// creación en curso: descarta lo ya creado, avisa y sale con 1 enseguida.
+for (const senal of ['SIGTERM', 'SIGHUP']) {
+  test(`S9: una sola ${senal} con el crear colgado descarta lo ya creado, avisa con la señal y sale con 1 enseguida`, async () => {
+    const p = proyecto();
+    const r = lanzar(p, { extra: { CVDD_SIEMBRA_COLGAR: 'J-02' } });
+    await esperar(() => p.lineas().includes('CREANDO J-02'), 'J-02 colgado');
+    const t0 = Date.now();
+    r.hijo.kill(senal);
+    const { codigo, senal: murio } = await r.cierre;
+    assert.ok(Date.now() - t0 < 2000, `salió a los ${Date.now() - t0} ms`);
+    assert.equal(murio, null, 'el proceso no murió por la señal: la atendió');
+    assert.equal(codigo, 1, r.error);
+    assert.deepEqual(p.lineas().filter((l) => /^(CREAR|DESCARTAR) /.test(l)), ['CREAR J-01-1', 'DESCARTAR J-01-1'], p.lineas().join('\n'));
+    assert.equal(r.error, `Se dejó de esperar (${senal}): se descartó 1 espacio de prueba, pero la creación de la misión J-02 estaba en curso y no se pudo confirmar: puede haber quedado un espacio de prueba sin descartar. Revisalo y borralo a mano en el entorno de pruebas.\n`);
+    assert.equal(r.salida.includes('http://'), false, 'no se entregó ningún enlace');
+  });
+}
+
+test('S9: SIGTERM con una creación lenta (no colgada) también abandona al instante: lo ya creado se descarta y sale con 1', async () => {
+  const p = proyecto();
+  const r = lanzar(p, { extra: { CVDD_SIEMBRA_MS: '1500' } });
+  await esperar(() => p.lineas().includes('CREAR J-01-1') && p.lineas().includes('CREANDO J-02'), 'J-02 en curso');
+  const t0 = Date.now();
+  r.hijo.kill('SIGTERM');
+  const { codigo } = await r.cierre;
+  assert.ok(Date.now() - t0 < 1200, `salió a los ${Date.now() - t0} ms: no esperó a la creación en curso`);
+  assert.equal(codigo, 1, r.error);
+  assert.match(r.error, /^Se dejó de esperar \(SIGTERM\): se descartó 1 espacio de prueba, pero la creación de la misión J-02 estaba en curso/);
+  assert.ok(p.lineas().includes('DESCARTAR J-01-1'));
 });
 
 test('D2: una segunda señal mientras se descarta no interrumpe el descarte', async () => {
@@ -137,11 +171,11 @@ test('hung crear: la segunda señal deja de esperar, descarta lo ya creado, avis
   assert.equal(r.salida.includes('http://'), false, 'no se entregó ningún enlace');
 });
 
-test('hung crear: colgado el primer espacio, la segunda señal sale con 1 sin nada que descartar', async () => {
+test('hung crear: colgado el primer espacio, SIGINT y luego SIGHUP salen con 1 sin nada que descartar', async () => {
   const p = proyecto();
   const r = lanzar(p, { extra: { CVDD_SIEMBRA_COLGAR: 'J-01' } });
   await esperar(() => p.lineas().includes('CREANDO J-01'), 'J-01 colgado');
-  r.hijo.kill('SIGHUP');
+  r.hijo.kill('SIGINT');
   await esperar(() => r.error.includes('se detiene en cuanto termine'), 'el aviso de parada');
   r.hijo.kill('SIGHUP');
   const { codigo } = await r.cierre;
@@ -164,6 +198,25 @@ test('A3: con la salida estándar cerrada (EPIPE) no hay traza, se descartan tod
     assert.ok(lineas.includes(`CREAR ${id}`) && lineas.includes(`DESCARTAR ${id}`), lineas.join('\n'));
   }
 });
+
+// S9: quien lee la salida se va después de los enlaces y llega una señal: se descartan todos los espacios, se dice por qué
+// en la salida de errores (como dice el doc) y se sale con 1.
+for (const [senal, demora] of [['SIGTERM', 0], ['SIGINT', 300], ['SIGHUP', 0]]) {
+  test(`S9: salida estándar cerrada después de los enlaces y luego ${senal} (${demora} ms después): se descartan todos, se avisa por stderr y sale con 1`, async () => {
+    const p = proyecto();
+    const r = lanzar(p);
+    await esperar(() => r.salida.includes('Apretá Enter'), 'los enlaces');
+    r.hijo.stdout.destroy();
+    if (demora) await pausa(demora);
+    r.hijo.kill(senal);
+    const { codigo, senal: murio } = await r.cierre;
+    assert.equal(murio, null);
+    assert.equal(codigo, 1, r.error);
+    assert.equal(r.error, 'La salida estándar se cerró antes de terminar la sesión: se descartaron 2 espacios de prueba.\n');
+    const lineas = p.lineas();
+    for (const id of ['J-01-1', 'J-02-2']) assert.ok(lineas.includes(`DESCARTAR ${id}`), lineas.join('\n'));
+  });
+}
 
 test('máximo de la sesión: --max-horas vencido descarta todos los espacios, dice por qué y sale con 0', async () => {
   const p = proyecto();
@@ -225,6 +278,71 @@ test('máximo de la sesión: un valor inválido es un error de uso (2) antes de 
   }
 });
 
+// S9: cada creación tiene un tiempo máximo (120 s por defecto); pasado, se trata como una creación abandonada.
+test('tiempo máximo de la creación: sin opción ni variable son 120 s; solo vale un número de segundos mayor que 0', () => {
+  assert.equal(maxSegundosCrear({ env: {} }), 120);
+  assert.equal(maxSegundosCrear({ env: { CVDD_CREAR_MAX_S: '' } }), 120);
+  assert.equal(maxSegundosCrear({ env: { CVDD_CREAR_MAX_S: ' 30 ' } }), 30);
+  assert.equal(maxSegundosCrear({ opcion: '0.5', env: { CVDD_CREAR_MAX_S: '2' } }), 0.5);
+  for (const malo of ['0', '-1', 'abc', '', ' ', '1e3', 'Infinity', 'NaN', '0x10', '2147484', '1,5', '2 s']) {
+    assert.throws(() => maxSegundosCrear({ opcion: malo, env: {} }), /--max-segundos-crear «.*» no es válido: tiene que ser un número de segundos mayor que 0 y hasta 2147483 \(puede llevar decimales, por ejemplo 0\.5\)/, JSON.stringify(malo));
+    if (malo.trim() !== '') assert.throws(() => maxSegundosCrear({ env: { CVDD_CREAR_MAX_S: malo } }), /CVDD_CREAR_MAX_S «.*» no es válido: tiene que ser un número de segundos mayor que 0 y hasta 2147483/, JSON.stringify(malo));
+  }
+});
+
+test('tiempo máximo de la creación: un valor inválido es un error de uso (2) antes de crear nada; en preparar no existe', () => {
+  const p = proyecto();
+  for (const [args, extra, texto] of [
+    [['sesion', p.raiz, '--max-segundos-crear', '0'], {}, /^--max-segundos-crear «0» no es válido/],
+    [['sesion', p.raiz, '--max-segundos-crear', 'abc'], {}, /^--max-segundos-crear «abc» no es válido/],
+    [['sesion', p.raiz, '--max-segundos-crear', '-5'], {}, /^--max-segundos-crear «-5» no es válido/],
+    [['sesion', p.raiz, '--max-segundos-crear'], {}, /^Uso:/],
+    [['sesion', p.raiz], { CVDD_CREAR_MAX_S: '-3' }, /^CVDD_CREAR_MAX_S «-3» no es válido/],
+    [['sesion', p.raiz], { CVDD_CREAR_MAX_S: 'abc' }, /^CVDD_CREAR_MAX_S «abc» no es válido/],
+    [['preparar', p.raiz, '--max-segundos-crear', '1'], {}, /^Uso:/],
+  ]) {
+    const r = spawnSync(process.execPath, [CLI, ...args], { env: { ...p.env, ...extra }, encoding: 'utf8', input: '\n' });
+    assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`);
+    assert.match(r.stderr, texto);
+    assert.match(r.stderr, /--max-segundos-crear S/, 'el uso explica la opción');
+    assert.equal(r.stdout, '');
+    assert.equal(p.lineas().length, 0, 'no se creó nada');
+  }
+});
+
+for (const [descripcion, args, extra] of [
+  ['--max-segundos-crear', ['--max-segundos-crear', '0.5'], {}],
+  ['CVDD_CREAR_MAX_S', [], { CVDD_CREAR_MAX_S: '0.5' }],
+]) {
+  test(`tiempo máximo de la creación: con ${descripcion} un crear colgado se abandona solo: descarta lo creado, avisa y sale con 1`, async () => {
+    const p = proyecto();
+    const r = lanzar(p, { args, extra: { CVDD_SIEMBRA_COLGAR: 'J-02', CVDD_SIEMBRA_MS: '100', ...extra } });
+    const t0 = Date.now();
+    const { codigo, senal } = await r.cierre;
+    assert.ok(Date.now() - t0 < 10_000, `tardó ${Date.now() - t0} ms`);
+    assert.equal(senal, null);
+    assert.equal(codigo, 1, r.error);
+    assert.deepEqual(p.lineas().filter((l) => /^(CREAR|DESCARTAR) /.test(l)), ['CREAR J-01-1', 'DESCARTAR J-01-1'], p.lineas().join('\n'));
+    assert.equal(r.error, 'La creación de la misión J-02 no respondió en 0.5 s: se descartó 1 espacio de prueba, pero puede haber quedado un espacio de prueba de esa misión sin descartar. Revisalo y borralo a mano en el entorno de pruebas.\n');
+    assert.equal(r.salida.includes('http://'), false, 'no se entregó ningún enlace');
+  });
+}
+
+test('tiempo máximo de la creación: una creación lenta que supera el máximo se abandona; una que no lo supera no se toca', async () => {
+  const p = proyecto();
+  const lenta = lanzar(p, { args: ['--max-segundos-crear', '0.2'], extra: { CVDD_SIEMBRA_MS: '5000' } });
+  const { codigo } = await lenta.cierre;
+  assert.equal(codigo, 1, lenta.error);
+  assert.match(lenta.error, /^La creación de la misión J-01 no respondió en 0\.2 s: se descartaron 0 espacios de prueba, pero puede haber quedado un espacio de prueba de esa misión sin descartar\./);
+  assert.equal(p.lineas().some((l) => l.startsWith('DESCARTAR')), false);
+
+  const q = proyecto();
+  const bien = lanzar(q, { args: ['--max-segundos-crear', '5'] });
+  await esperar(() => bien.salida.includes('Apretá Enter'), 'los enlaces');
+  bien.hijo.kill('SIGTERM');
+  assert.equal((await bien.cierre).codigo, 0, bien.error);
+});
+
 // Barrido de tiempos: una señal en cualquier momento (antes de que el proceso las atienda, a mitad de la siembra, con la
 // sesión abierta) no deja ningún espacio sin descartar. Alterna la entrada entre un pipe y /dev/null.
 for (const senal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
@@ -246,8 +364,11 @@ for (const senal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
         assert.equal(lineas.length, 0, contexto);
       } else {
         assert.ok(codigo === 0 || codigo === 1, contexto);
-        // Todo lo que empezó a crearse terminó o se descartó: no queda ninguna creación sin cerrar.
-        assert.equal(lineas.filter((l) => l.startsWith('CREANDO ')).length, creados.length, contexto);
+        // Todo lo que empezó a crearse terminó o se descartó. SIGTERM y SIGHUP no esperan a la creación en curso: a lo
+        // sumo una sin confirmar (que se avisa); con SIGINT no queda ninguna creación sin cerrar.
+        const sinCerrar = lineas.filter((l) => l.startsWith('CREANDO ')).length - creados.length;
+        assert.ok(sinCerrar === 0 || (senal !== 'SIGINT' && sinCerrar === 1), contexto);
+        if (sinCerrar) assert.match(r.error, /^Se dejó de esperar \(SIG(TERM|HUP)\): .*estaba en curso y no se pudo confirmar/, contexto);
       }
     }));
   });

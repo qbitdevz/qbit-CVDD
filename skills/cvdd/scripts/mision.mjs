@@ -7,11 +7,14 @@
 // no esté en `borrador`) y arma el mensaje.
 // `sesion` además crea un espacio efímero por misión con el adaptador de siembra del proyecto (con la guarda de
 // producción), imprime los enlaces para el cliente y los descarta cuando termina la sesión: al apretar Enter, o con
-// SIGINT (Ctrl+C), SIGTERM o SIGHUP en cualquier momento, también mientras se siembra (ahí sale con 1: la primera señal
-// espera a que termine la creación en curso; una segunda deja de esperar, descarta lo ya creado y avisa de la creación
-// que no se pudo confirmar). Si la entrada no es una terminal (CI, `< /dev/null`), cerrarla no termina la sesión: se
-// espera una señal. La sesión tiene un tiempo máximo (4 h; `--max-horas` o CVDD_SESION_MAX_H): al vencer descarta todo
-// y sale con 0. Si la salida estándar se cierra (EPIPE) también descarta todo y sale con 1, sin traza.
+// SIGINT (Ctrl+C), SIGTERM o SIGHUP en cualquier momento, también mientras se siembra (ahí sale con 1). Mientras se
+// siembra, SIGTERM y SIGHUP (un supervisor que para el proceso y poco después lo mata) abandonan al instante: dejan de
+// esperar la creación en curso, descartan lo ya creado y avisan de la creación que no se pudo confirmar. SIGINT espera
+// una vez (la primera señal espera a que termine la creación en curso; una segunda, la que sea, abandona). Cada
+// creación tiene un tiempo máximo (120 s; `--max-segundos-crear` o CVDD_CREAR_MAX_S): pasado, se trata igual que una
+// creación abandonada. Si la entrada no es una terminal (CI, `< /dev/null`), cerrarla no termina la sesión: se espera
+// una señal. La sesión tiene un tiempo máximo (4 h; `--max-horas` o CVDD_SESION_MAX_H): al vencer descarta todo y sale
+// con 0. Si la salida estándar se cierra (EPIPE), también después de los enlaces, descarta todo y sale con 1, sin traza.
 // Sale con 0 si todo bien, 1 si no hay nada que ofrecer o algo falló, 2 por uso incorrecto. Sin dependencias.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -140,32 +143,41 @@ export function formatearPreparacion(p, enlaces) {
 // `abandonar` (AbortSignal): si se aborta mientras una creación sigue en curso, se deja de esperar esa creación (un
 // `crear` colgado no se puede cancelar), se descartan los espacios ya creados y se lanza SesionInterrumpida con
 // `sinConfirmar` (el id de la misión cuya creación no volvió): ese espacio, si llegó a existir, no se puede descartar.
+// `maxSegundosCrear` (número, 120 si no se dice): si una creación no vuelve en ese tiempo se la trata como abandonada
+// (mismo efecto que `abandonar`), y la SesionInterrumpida lleva `agotado` (los segundos que se esperó).
+// Si una creación abandonada vuelve más tarde mientras se descartan los espacios, ese espacio también se descarta.
 // `alDescartar` (función): se llama justo antes de empezar a descartar lo creado, cuando la siembra falla o se corta.
 export class SesionInterrumpida extends Error {
-  constructor(descartados = 0, sinConfirmar = null) {
+  constructor(descartados = 0, sinConfirmar = null, agotado = null) {
     super('la sesión se interrumpió antes de entregar los enlaces');
     this.name = 'SesionInterrumpida';
     this.descartados = descartados;
     this.sinConfirmar = sinConfirmar;
+    this.agotado = agotado;
   }
 }
 
 const ABANDONADA = Symbol('abandonada');
-// La promesa de una creación, o ABANDONADA si se aborta `abandonar` antes de que vuelva. Un fallo tardío de lo
-// abandonado no es una excepción sin atender.
-function hastaAbandono(promesa, abandonar) {
+const AGOTADA = Symbol('agotada');
+// La promesa de una creación, ABANDONADA si se aborta `abandonar` antes de que vuelva, o AGOTADA si pasan `maxMs` sin
+// que vuelva. Un fallo tardío de lo abandonado no es una excepción sin atender.
+function hastaAbandono(promesa, abandonar, maxMs) {
   const p = Promise.resolve(promesa);
   p.catch(() => {});
-  if (!abandonar) return p;
-  if (abandonar.aborted) return Promise.resolve(ABANDONADA);
+  if (!abandonar && maxMs === undefined) return p;
+  if (abandonar?.aborted) return Promise.resolve(ABANDONADA);
   return new Promise((ok, no) => {
     const abandono = () => ok(ABANDONADA);
-    abandonar.addEventListener('abort', abandono, { once: true });
-    p.then(ok, no).finally(() => abandonar.removeEventListener('abort', abandono));
+    abandonar?.addEventListener('abort', abandono, { once: true });
+    const reloj = maxMs === undefined ? null : setTimeout(() => ok(AGOTADA), maxMs);
+    p.then(ok, no).finally(() => {
+      clearTimeout(reloj);
+      abandonar?.removeEventListener('abort', abandono);
+    });
   });
 }
 
-export async function abrirSesion({ raiz, env = process.env, ids, cargar = cargarAdaptador, signal, abandonar, alDescartar, ...opciones } = {}) {
+export async function abrirSesion({ raiz, env = process.env, ids, cargar = cargarAdaptador, signal, abandonar, alDescartar, maxSegundosCrear: maxCrear = MAX_SEGUNDOS_CREAR_PREDETERMINADO, ...opciones } = {}) {
   const preparacion = await prepararMisiones({ raiz, env, ...opciones });
   const ofrecidas = preparacion.misiones.filter((m) => m.ok);
   if (!ofrecidas.length) {
@@ -206,8 +218,13 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
     for (const m of elegidas) {
       if (signal?.aborted) throw new SesionInterrumpida();
       const journey = journeys.get(m.id);
-      const espacio = await hastaAbandono(adaptador.crear(journey), abandonar);
-      if (espacio === ABANDONADA) throw new SesionInterrumpida(0, m.id);
+      const pendiente = Promise.resolve(adaptador.crear(journey));
+      const espacio = await hastaAbandono(pendiente, abandonar, Math.round(maxCrear * 1000));
+      if (espacio === ABANDONADA || espacio === AGOTADA) {
+        // Si vuelve tarde, mientras se descarta lo demás, también se descarta; si no, queda dicho que puede existir.
+        pendiente.then((tarde) => { if (tarde?.id !== undefined) creados.push(tarde.id); }, () => {});
+        throw new SesionInterrumpida(0, m.id, espacio === AGOTADA ? maxCrear : null);
+      }
       creados.push(espacio.id);
       accesoAbsoluto(espacio.acceso);
       verificarNoProduccion(espacio.acceso, { produccion: config.produccion, env });
@@ -231,8 +248,10 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
 const SENALES = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const USO = `Uso:
   mision.mjs preparar [carpeta] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
-  mision.mjs sesion [carpeta] [--journey J-NN]... [--max-horas H] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
+  mision.mjs sesion [carpeta] [--journey J-NN]... [--max-horas H] [--max-segundos-crear S] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
   --max-horas H: tiempo máximo de la sesión, en horas (4 si no se dice; también CVDD_SESION_MAX_H). Puede llevar decimales.
+  --max-segundos-crear S: tiempo máximo de cada creación de un espacio de prueba, en segundos (120 si no se dice; también
+    CVDD_CREAR_MAX_S). Puede llevar decimales. Pasado ese tiempo se deja de esperar esa creación, se descarta lo ya creado y se sale con 1.
 `;
 
 // Tope de `--max-horas`: un temporizador de Node no pasa de 2^31-1 ms (596 h); más allá se dispararía enseguida.
@@ -252,10 +271,33 @@ export function maxHorasSesion({ opcion, env = process.env } = {}) {
   return horas;
 }
 
+// Tope de `--max-segundos-crear`: el mismo límite del temporizador de Node (2^31-1 ms).
+const MAX_SEGUNDOS_CREAR_TOPE = Math.floor((2 ** 31 - 1) / 1000);
+export const MAX_SEGUNDOS_CREAR_PREDETERMINADO = 120;
+
+// Tiempo máximo de cada creación, en segundos: la opción `--max-segundos-crear`, si no CVDD_CREAR_MAX_S, si no 120. Un
+// número decimal simple mayor que 0 y hasta 2147483; si no sirve lanza un error de una línea (uso incorrecto).
+export function maxSegundosCrear({ opcion, env = process.env } = {}) {
+  const dado = opcion !== undefined ? { valor: opcion, origen: '--max-segundos-crear' } : env.CVDD_CREAR_MAX_S?.trim() ? { valor: env.CVDD_CREAR_MAX_S, origen: 'CVDD_CREAR_MAX_S' } : null;
+  if (!dado) return MAX_SEGUNDOS_CREAR_PREDETERMINADO;
+  const texto = String(dado.valor).trim();
+  const segundos = /^(\d+\.?\d*|\.\d+)$/.test(texto) ? Number(texto) : NaN;
+  if (!(segundos > 0 && segundos <= MAX_SEGUNDOS_CREAR_TOPE)) {
+    throw new Error(`${dado.origen} «${dado.valor}» no es válido: tiene que ser un número de segundos mayor que 0 y hasta ${MAX_SEGUNDOS_CREAR_TOPE} (puede llevar decimales, por ejemplo 0.5).`);
+  }
+  return segundos;
+}
+
 // Estado del proceso CLI: la salida estándar se cerró (EPIPE), o hay que salir sin esperar a nada más.
 let salidaRota = false;
 let forzarSalida = false;
 let alRomperSalida = () => {};
+
+// Escribe en la salida estándar y dice si llegó: false si el flujo ya estaba roto o la escritura falló (EPIPE).
+const escribirSalida = (texto) => new Promise((ok) => {
+  if (salidaRota || process.stdout.destroyed) return ok(false);
+  process.stdout.write(texto, (e) => ok(!e));
+});
 
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 const descartaron = (n) => `se ${n === 1 ? 'descartó' : 'descartaron'} ${plural(n, 'espacio', 'espacios')} de prueba`;
@@ -264,7 +306,7 @@ function leerArgumentos(args) {
   const opciones = {};
   const ids = [];
   const posicionales = [];
-  const conValor = { '--entorno': 'entorno', '--build': 'build', '--dist': 'dist', '--corridas': 'corridas', '--max-horas': 'maxHoras', '--journey': null };
+  const conValor = { '--entorno': 'entorno', '--build': 'build', '--dist': 'dist', '--corridas': 'corridas', '--max-horas': 'maxHoras', '--max-segundos-crear': 'maxSegundosCrear', '--journey': null };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a.startsWith('--')) {
@@ -292,11 +334,11 @@ async function principal(argv) {
   }
   if (cmd !== 'preparar' && cmd !== 'sesion') return uso(cmd === undefined ? '' : `Comando desconocido: «${cmd}».`);
   const a = leerArgumentos(resto);
-  if (!a || (cmd === 'preparar' && (a.ids.length || a.opciones.maxHoras !== undefined))) return uso();
+  if (!a || (cmd === 'preparar' && (a.ids.length || a.opciones.maxHoras !== undefined || a.opciones.maxSegundosCrear !== undefined))) return uso();
   const raiz = resolve(a.carpeta ?? process.cwd());
   if (!existsSync(raiz) || !statSync(raiz).isDirectory()) return uso(`No existe la carpeta ${a.carpeta}.`);
 
-  const { maxHoras: maxHorasDada, ...opciones } = a.opciones;
+  const { maxHoras: maxHorasDada, maxSegundosCrear: maxCrearDada, ...opciones } = a.opciones;
   if (cmd === 'preparar') {
     try {
       const p = await prepararMisiones({ raiz, ...opciones });
@@ -309,15 +351,18 @@ async function principal(argv) {
   }
 
   let maxHoras;
+  let maxCrear;
   try {
     maxHoras = maxHorasSesion({ opcion: maxHorasDada });
+    maxCrear = maxSegundosCrear({ opcion: maxCrearDada });
   } catch (e) {
     return uso(e.message);
   }
 
   // Las señales se atienden desde antes de crear el primer espacio, y siguen atendidas hasta salir. Fases:
-  //   sembrando   · la primera señal pide parar: se espera a que termine la creación en curso (se avisa) y se descarta;
-  //                 una segunda deja de esperar esa creación (`crear` puede estar colgado), descarta lo ya creado y sale.
+  //   sembrando   · SIGTERM y SIGHUP abandonan al instante: dejan de esperar la creación en curso (`crear` puede estar
+  //                 colgado), descartan lo ya creado y salen. SIGINT pide parar: se espera a que termine la creación en
+  //                 curso (se avisa) y se descarta; una segunda señal, la que sea, abandona como las anteriores.
   //   sesion      · enlaces entregados; la señal termina la sesión.
   //   descartando · una señal más no corta el descarte (se avisa: «Ya se están descartando…»).
   let fase = 'sembrando';
@@ -325,7 +370,7 @@ async function principal(argv) {
   alRomperSalida = () => control.abort();
   const abandono = new AbortController();
   let recibida = null;
-  let segunda = null;
+  let abandonoPor = null;
   for (const senal of SENALES) {
     process.on(senal, () => {
       if (fase === 'descartando' || (fase === 'sesion' && recibida)) {
@@ -333,9 +378,12 @@ async function principal(argv) {
       } else if (!recibida) {
         recibida = senal;
         control.abort();
-        if (fase === 'sembrando') process.stderr.write(`Recibí ${senal}: la siembra se detiene en cuanto termine la creación en curso y se descartan los espacios ya creados. Si esa creación no termina, mandá otra señal (Ctrl+C) para dejar de esperar.\n`);
-      } else if (!segunda) {
-        segunda = senal;
+        if (fase === 'sembrando' && senal !== 'SIGINT') {
+          abandonoPor = senal;
+          abandono.abort();
+        } else if (fase === 'sembrando') process.stderr.write(`Recibí ${senal}: la siembra se detiene en cuanto termine la creación en curso y se descartan los espacios ya creados. Si esa creación no termina, mandá otra señal (Ctrl+C) para dejar de esperar.\n`);
+      } else if (!abandonoPor) {
+        abandonoPor = senal;
         abandono.abort();
       }
     });
@@ -343,13 +391,17 @@ async function principal(argv) {
 
   let sesion;
   try {
-    sesion = await abrirSesion({ raiz, ids: a.ids, signal: control.signal, abandonar: abandono.signal, alDescartar: () => { fase = 'descartando'; }, ...opciones });
+    sesion = await abrirSesion({ raiz, ids: a.ids, signal: control.signal, abandonar: abandono.signal, maxSegundosCrear: maxCrear, alDescartar: () => { fase = 'descartando'; }, ...opciones });
   } catch (e) {
     fase = 'descartando';
-    if (e instanceof SesionInterrumpida && e.sinConfirmar) {
+    if (e instanceof SesionInterrumpida && e.agotado !== null) {
+      // La creación no respondió a tiempo: igual que una abandonada, puede existir y no se puede descartar.
+      forzarSalida = true;
+      process.stderr.write(`La creación de la misión ${e.sinConfirmar} no respondió en ${e.agotado} s: ${descartaron(e.descartados)}, pero puede haber quedado un espacio de prueba de esa misión sin descartar. Revisalo y borralo a mano en el entorno de pruebas.\n`);
+    } else if (e instanceof SesionInterrumpida && e.sinConfirmar) {
       // La creación en curso no volvió: no se sabe si el espacio existe y, si existe, no se puede descartar.
       forzarSalida = true;
-      process.stderr.write(`Se dejó de esperar (${segunda}): ${descartaron(e.descartados)}, pero la creación de la misión ${e.sinConfirmar} estaba en curso y no se pudo confirmar: puede haber quedado un espacio de prueba sin descartar. Revisalo y borralo a mano en el entorno de pruebas.\n`);
+      process.stderr.write(`Se dejó de esperar (${abandonoPor}): ${descartaron(e.descartados)}, pero la creación de la misión ${e.sinConfirmar} estaba en curso y no se pudo confirmar: puede haber quedado un espacio de prueba sin descartar. Revisalo y borralo a mano en el entorno de pruebas.\n`);
     } else if (e instanceof SesionInterrumpida) {
       process.stderr.write(`Interrumpido (${recibida ?? 'salida cerrada'}) antes de entregar los enlaces: ${descartaron(e.descartados)}.\n`);
     } else process.stderr.write(`${e.message}\n`);
@@ -376,12 +428,13 @@ async function principal(argv) {
   fase = 'descartando';
   if (vencida) process.stdout.write(`Pasó el tiempo máximo de la sesión (${maxHoras} h): se descartan los espacios de prueba.\n`);
   const { descartados, errores } = await sesion.descartar();
-  if (salidaRota) {
+  // Si quien lee la salida se fue después de los enlaces, esta escritura es la que falla (EPIPE): se espera su resultado.
+  const entregado = !salidaRota && (await escribirSalida(`${descartaron(descartados).replace(/^s/, 'S')}.\n`));
+  if (!entregado) {
     process.stderr.write(`La salida estándar se cerró antes de terminar la sesión: ${descartaron(descartados)}.\n`);
     for (const e of errores) process.stderr.write(`${e}\n`);
     return 1;
   }
-  process.stdout.write(`${descartaron(descartados).replace(/^s/, 'S')}.\n`);
   for (const e of errores) process.stderr.write(`${e}\n`);
   return errores.length ? 1 : 0;
 }

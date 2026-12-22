@@ -186,9 +186,15 @@ telemetria:
   nombra. Se compara sin mayúsculas ni espacios, y `producción` en NFC o NFD (con la tilde suelta) es la misma
   palabra. Una lista vacía, que no sea una lista de nombres o que incluya un nombre que parece producción es un
   error de `cvdd lint` y hace fallar el build. Parece producción un nombre con alguna de las palabras `prod`,
-  `production`, `produccion`, `producción`, `prd` o `live` (separadas por todo lo que no sea letra o número):
-  `production-eu`, `prod-eu`, `live-eu`, `prod_us`, `PRODUCTION_EU` y también `pre-prod`. Es la misma regla que usa
-  el build (sección 7.3). Un entorno de pruebas se declara con un nombre que no la cumple (`uat`, `preprod`).
+  `production`, `produccion`, `producción`, `prd` o `live`. Las palabras de un nombre son sus tramos de letras o de
+  números: se corta en todo lo que no sea letra o número y también entre una letra y un número, así que
+  `production-eu`, `prod-eu`, `live-eu`, `prod_us`, `PRODUCTION_EU`, `pre-prod`, `prod1`, `live2`, `prd1`,
+  `production2` y `eu-production1` parecen producción. Antes de cortar se normaliza con NFKC (`ｐｒｏｄ` en ancho
+  completo es `prod`) y se quitan los caracteres de ancho cero (U+200B–U+200D, U+2060, U+FEFF: `pr` + U+200B + `od` es `prod`).
+  **Límites:** una palabra de producción pegada a otra palabra (`prodeu`, `liveeu`) no se detecta, porque no se puede
+  cortar sin falsos positivos (`product`, `olive`, `delivery`), y tampoco los parecidos de otro alfabeto (una `р`
+  cirílica): la lista de `entornos_validacion` no debe tener nombres así. Es la misma regla que usa el build
+  (sección 7.3). Un entorno de pruebas se declara con un nombre que no la cumple (`uat`, `preprod`, `qa-2`).
 
 ### 4.2 Fuente de reglas
 
@@ -596,16 +602,27 @@ La sesión descarta los espacios al terminar, y termina así:
 - Al apretar Enter (o escribir cualquier línea) en la entrada, o con `SIGINT` (Ctrl+C), `SIGTERM` o `SIGHUP`
   (cerrar la terminal). Sale con 0.
 - Las señales se atienden desde antes de crear el primer espacio. Una señal a mitad de la siembra descarta los
-  espacios ya creados y el que estaba en curso en cuanto vuelve, no entrega ningún enlace y sale con 1
-  (`Interrumpido (SIGINT) antes de entregar los enlaces: se descartaron 2 espacios de prueba.`). La primera señal
-  mientras se siembra avisa qué va a pasar: `Recibí SIGINT: la siembra se detiene en cuanto termine la creación en
-  curso y se descartan los espacios ya creados. Si esa creación no termina, mandá otra señal (Ctrl+C) para dejar de
-  esperar.`
-- Si el `crear` del adaptador no vuelve (un backend colgado), una **segunda señal** deja de esperarlo: descarta
-  los espacios ya creados, sale con 1 y dice qué quedó sin confirmar: `Se dejó de esperar (SIGINT): se descartó 1
-  espacio de prueba, pero la creación de la misión J-02 estaba en curso y no se pudo confirmar: puede haber quedado
-  un espacio de prueba sin descartar. Revisalo y borralo a mano en el entorno de pruebas.` Ese espacio nunca
-  devolvió su id, así que CVDD no lo puede descartar: hay que revisarlo a mano.
+  espacios ya creados, no entrega ningún enlace y sale con 1. **`SIGINT` (Ctrl+C) espera una vez:** la primera avisa
+  qué va a pasar (`Recibí SIGINT: la siembra se detiene en cuanto termine la creación en curso y se descartan los
+  espacios ya creados. Si esa creación no termina, mandá otra señal (Ctrl+C) para dejar de esperar.`), espera a que
+  vuelva la creación en curso, la descarta también y sale (`Interrumpido (SIGINT) antes de entregar los enlaces: se
+  descartaron 2 espacios de prueba.`).
+- **`SIGTERM` y `SIGHUP` abandonan al instante** mientras se siembra: son lo que manda un supervisor (`docker stop`,
+  `timeout`, cancelar un job de CI, cerrar la terminal), que poco después manda `SIGKILL`, y no hay tiempo de esperar
+  a un `crear` que puede no volver. Dejan de esperar la creación en curso, descartan los espacios ya creados, avisan
+  con el nombre de la señal y salen con 1: `Se dejó de esperar (SIGTERM): se descartó 1 espacio de prueba, pero la
+  creación de la misión J-02 estaba en curso y no se pudo confirmar: puede haber quedado un espacio de prueba sin
+  descartar. Revisalo y borralo a mano en el entorno de pruebas.` Con `SIGINT`, una **segunda señal** (la que sea)
+  hace lo mismo. Ese espacio nunca devolvió su id, así que CVDD no lo puede descartar: hay que revisarlo a mano (si
+  la creación vuelve mientras se descarta, también se descarta). Una vez entregados los enlaces, las tres señales
+  hacen lo mismo: descartan y salen con 0.
+- Cada creación tiene un **tiempo máximo**: 120 segundos por defecto, o el de `--max-segundos-crear S` o de la
+  variable `CVDD_CREAR_MAX_S` (un número de segundos mayor que 0 y hasta 2147483, con decimales si hace falta:
+  `--max-segundos-crear 30`; la opción manda sobre la variable). Si el `crear` no vuelve a tiempo se trata como una
+  creación abandonada: se descartan los espacios ya creados, sale con 1 y avisa: `La creación de la misión J-02 no
+  respondió en 120 s: se descartó 1 espacio de prueba, pero puede haber quedado un espacio de prueba de esa misión
+  sin descartar. Revisalo y borralo a mano en el entorno de pruebas.` Un valor inválido es un error de uso (sale con
+  2 antes de crear nada) y la opción no existe en `preparar`.
 - Una señal mientras se descarta de verdad no corta el descarte: se avisa (`Ya se están descartando los espacios de
   prueba: esperá a que termine.`) y se sigue.
 - La sesión tiene un **tiempo máximo**: 4 horas por defecto, o el de `--max-horas H` o de la variable
@@ -616,7 +633,8 @@ La sesión descarta los espacios al terminar, y termina así:
   enlaces.
 - Si la salida estándar se cierra (quien la leía se fue: EPIPE), la sesión no puede entregar los enlaces: descarta
   todos los espacios, lo dice por la salida de error (`La salida estándar se cerró antes de terminar la sesión: …`)
-  y sale con 1, sin traza.
+  y sale con 1, sin traza. Vale también si se cerró después de entregar los enlaces y la sesión termina por una señal
+  (o por Enter, o por el tiempo máximo): lo que no se pudo entregar no sale con 0.
 - Si la entrada no es una terminal (CI, `< /dev/null`, un pipe), cerrarla (EOF) **no** termina la sesión: los
   enlaces siguen vivos hasta que llegue una señal o se escriba algo. Solo en una terminal, Ctrl+D también termina.
   La sesión lo avisa al imprimir los enlaces.
@@ -635,7 +653,7 @@ quede fuera del bundle:
 `validacion` se compila solo cuando el nombre del entorno del build (el `mode` de Vite, o `--para` en la receta
 genérica) está en la lista, sin importar mayúsculas ni espacios. No hay una lista de nombres de producción que se
 pueda olvidar: `prod`, `Production`, `produccion`, `prd`, `live`, `production-eu`, `prod-eu`, `live-eu`, `prod_us`,
-`PRODUCTION_EU`, `producción` (NFC o NFD), un nombre vacío o uno desconocido (`beta`) se rechazan igual; si es un entorno de pruebas, se agrega a `entornos_validacion`. Es la
+`PRODUCTION_EU`, `producción` (NFC o NFD), `prod1`, `live2`, `prd1`, `production2`, `ｐｒｏｄ` (ancho completo), `prod` con un carácter de ancho cero en el medio, un nombre vacío o uno desconocido (`beta`) se rechazan igual; si es un entorno de pruebas, se agrega a `entornos_validacion`. La regla normaliza con NFKC, quita los caracteres de ancho cero y corta el nombre en palabras (en lo que no es letra o número y entre letra y número); **una palabra de producción pegada a otra palabra** (`prodeu`, `liveeu`) **no se detecta** —no se puede cortar sin falsos positivos como `product` u `olive`—, ni tampoco los parecidos de otro alfabeto (cirílico): la lista de `entornos_validacion` no debe tener nombres así, y la lista de entornos de pruebas es la defensa principal. Es la
 misma regla (`scripts/bundle/modo.mjs`) para el plugin de Vite y para la receta genérica, y la misma definición de
 «parece producción» (`pareceProduccion`, `scripts/lib/journey.mjs`) que valida `entornos_validacion`. `ayuda` y `off` no miran
 el nombre. Un build de `validacion` además necesita el id del build (`CVDD_BUILD` o el commit de git, sección 7.1).

@@ -87,14 +87,20 @@ function leerFuente(data, p) {
 }
 
 // Nombres de producción (docs/cvdd.md §7.3): la única definición de qué parece producción, para `entornos_validacion` de
-// cvdd.yaml y para el build (modo.mjs). Un nombre «parece producción» si alguna de sus palabras (separadas por todo lo
-// que no sea letra o número: `production-eu`, `prod_us`, `live.eu`) es una de estas, sin importar mayúsculas ni
-// tildes: `producción` en NFC o NFD (con la tilde suelta) es la misma palabra.
+// cvdd.yaml y para el build (modo.mjs). Un nombre «parece producción» si alguna de sus palabras es una de estas, sin
+// importar mayúsculas ni tildes. Las palabras son los tramos de letras o de números: se corta en todo lo que no sea
+// letra o número (`production-eu`, `prod_us`, `live.eu`) y también entre una letra y un número (`prod1`, `live2`,
+// `eu-production1`). Antes se normaliza con NFKC (`ｐｒｏｄ` de ancho completo es `prod`; `producción` en NFC o NFD es la
+// misma palabra) y se quitan los caracteres de ancho cero (U+200B–U+200D, U+2060, U+FEFF). Una palabra de producción
+// pegada a otra palabra (`prodeu`, `liveeu`) no se detecta, porque no se puede cortar sin falsos positivos
+// (`product`, `olive`); tampoco los parecidos de otro alfabeto (una `р` cirílica). Por eso la lista de
+// `entornos_validacion` no debe tener nombres así.
 export const NOMBRES_PRODUCCION = ['prod', 'production', 'produccion', 'producción', 'prd', 'live'];
-// Minúsculas y sin tildes (NFD sin marcas combinantes), para comparar.
-export const normalizarNombreEntorno = (nombre) => String(nombre).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-const RE_PRODUCCION = new RegExp(`(^|[^a-z0-9])(${[...new Set(NOMBRES_PRODUCCION.map(normalizarNombreEntorno))].join('|')})($|[^a-z0-9])`);
-export const pareceProduccion = (nombre) => RE_PRODUCCION.test(normalizarNombreEntorno(nombre));
+// Minúsculas y sin tildes (NFKC, sin caracteres de ancho cero y NFD sin marcas combinantes), para comparar.
+export const normalizarNombreEntorno = (nombre) =>
+  String(nombre).normalize('NFKC').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const PALABRAS_PRODUCCION = new Set(NOMBRES_PRODUCCION.map(normalizarNombreEntorno));
+export const pareceProduccion = (nombre) => (normalizarNombreEntorno(nombre).match(/\p{L}+|\p{N}+/gu) ?? []).some((palabra) => PALABRAS_PRODUCCION.has(palabra));
 
 // `entornos_validacion` de cvdd.yaml (docs/cvdd.md §7.3): para qué entornos se puede compilar `validacion`. Compara sin
 // mayúsculas ni espacios (y NFC/NFD da igual); una lista vacía, algo que no sea una lista de nombres o un nombre que
