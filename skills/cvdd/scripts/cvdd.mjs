@@ -3,10 +3,13 @@
 //   cvdd lint [carpeta]
 //   cvdd sellar J-NN [carpeta]
 //   cvdd informe [carpeta] [--json] [--eventos <archivo.json>] [--corridas <carpeta>]
+//   cvdd agente [carpeta] [--journey J-NN]... [--modelo ID] [--max-acciones N] [--max-tokens N] [--entorno URL] [--json]
 // `lint` sale con 1 si hay errores (las advertencias no cortan). `sellar` sale con 1 si no puede sellar. `informe`
 // (docs/cvdd.md §11.1: cobertura, vencidos, resultados de las misiones y fricción) solo lee; sale con 1 si no puede leer el
 // proyecto o el archivo de `--eventos` (lo que exportó PostHog, §10: sin red, el informe no llama a ningún servicio).
 // 2 = uso incorrecto. La carpeta por defecto es la actual (la que contiene cvdd/ y bcdd/).
+// `agente` (v0.5, docs/cvdd.md §11.1): un modelo con navegador intenta la misión leyendo solo el texto del journey; solo a mano (con CI no
+// corre), nunca contra producción; el veredicto lo da CVDD. Está en scripts/agente.mjs (`cvdd agente --help`).
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { RE_ID_JOURNEY } from './lib/journey.mjs';
@@ -15,7 +18,7 @@ import { construirInforme, formatearInforme } from './lib/informe.mjs';
 import { formatear, lintProyecto } from './lib/lint.mjs';
 import { sellar } from './lib/sellar.mjs';
 
-const USO = 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n  cvdd informe [carpeta] [--json] [--eventos <archivo.json>] [--corridas <carpeta>]\n';
+const USO = 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n  cvdd informe [carpeta] [--json] [--eventos <archivo.json>] [--corridas <carpeta>]\n  cvdd agente [carpeta] [--journey J-NN]... [--modelo ID] [--max-acciones N] [--max-tokens N] [--entorno URL] [--json]\n';
 
 function usoIncorrecto(motivo) {
   process.stderr.write(`${motivo ? `${motivo}\n` : ''}${USO}`);
@@ -79,6 +82,15 @@ if (cmd === '-h' || cmd === '--help') {
   const informe = construirInforme(dir, { eventos, corridas: carpetaCorridas === undefined ? null : resolve(carpetaCorridas) });
   process.stdout.write(json ? `${JSON.stringify(informe, null, 2)}\n` : formatearInforme(informe));
   process.exitCode = informe.proyecto ? 0 : 1;
+} else if (cmd === 'agente') {
+  // Se carga solo acá: el agente trae el navegador y el proveedor, y `lint`, `sellar` e `informe` no los necesitan.
+  const { principal, salidaForzada } = await import('./agente.mjs');
+  // Quien lee la salida se fue (EPIPE): sin esto Node lanza el error como excepción sin atender.
+  for (const flujo of [process.stdout, process.stderr]) flujo.on('error', (e) => { if (e?.code !== 'EPIPE') throw e; });
+  const codigo = await principal(args);
+  process.exitCode = codigo;
+  // Una creación abandonada puede seguir viva (un socket abierto): no se espera a que termine.
+  if (salidaForzada()) process.exit(codigo);
 } else if (cmd === undefined) {
   usoIncorrecto();
 } else {
