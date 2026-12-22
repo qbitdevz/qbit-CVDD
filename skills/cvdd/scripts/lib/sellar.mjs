@@ -10,8 +10,16 @@ const esMapa = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const escaparRegExp = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const sangria = (linea) => linea.length - linea.trimStart().length;
 
+// Cambia el valor de `campo` en una línea: `campo: "de"` pasa a `campo: "a"`, con o sin comillas. Es el único
+// camino de reemplazo, tanto para el formato en línea como para el de bloque; devuelve null si la línea no lo tiene.
+function reemplazarValor(linea, campo, de, a) {
+  const re = new RegExp(`(\\b${campo}\\s*:\\s*["']?)${escaparRegExp(de)}`);
+  return re.test(linea) ? linea.replace(re, (_, antes) => `${antes}${a}`) : null;
+}
+
 // Reescribe solo los valores sha256 de `cambios` dentro del bloque `sello:`.
-// Acepta el formato en línea (`RN-02: { regla: "…" }`) y el de bloque (`RN-02:` + `regla: "…"`).
+// Acepta el formato en línea (`RN-02: { regla: "…" }`) y el de bloque (`RN-02:` + `regla: "…"`): en la línea de
+// la RN (en línea) o en la línea de su campo (bloque), cada cambio se aplica sobre el texto ya cambiado de la línea.
 function reescribir(texto, cambios) {
   const lineas = texto.split('\n');
   const ini = lineas.findIndex((l) => /^sello:\s*(#.*)?\r?$/.test(l));
@@ -27,16 +35,14 @@ function reescribir(texto, cambios) {
     const m = /^(\s+)(["']?)(\S+?)\2:(\s|$)/.exec(l);
     if (!m) continue;
     if (sangriaRn === null) sangriaRn = m[1].length;
-    if (m[1].length === sangriaRn) rnActual = m[3];
+    const enLineaDeRn = m[1].length === sangriaRn;
+    if (enLineaDeRn) rnActual = m[3];
+    else if (m[1].length < sangriaRn) continue;
     for (const c of cambios) {
-      if (m[1].length === sangriaRn && c.rn === rnActual) {
-        const re = new RegExp(`(\\b${c.campo}\\s*:\\s*["']?)${escaparRegExp(c.de)}`);
-        if (re.test(l)) {
-          lineas[i] = l.replace(re, `$1${c.a}`);
-          pendientes.delete(`${c.rn}/${c.campo}`);
-        }
-      } else if (m[1].length > sangriaRn && c.rn === rnActual && m[3] === c.campo && l.includes(c.de)) {
-        lineas[i] = l.replace(c.de, c.a);
+      if (c.rn !== rnActual || !(enLineaDeRn || m[3] === c.campo)) continue;
+      const nueva = reemplazarValor(lineas[i], c.campo, c.de, c.a);
+      if (nueva !== null) {
+        lineas[i] = nueva;
         pendientes.delete(`${c.rn}/${c.campo}`);
       }
     }

@@ -434,9 +434,12 @@ En la v0.1 la guarda funciona así:
 - Se comparan por nombre de host: otro esquema, puerto, mayúsculas o cualquier cantidad de puntos finales
   (`pedidos.example.com..`) siguen siendo producción. Una IPv6 mapeada a IPv4 (`[::ffff:127.0.0.1]`,
   `[::ffff:7f00:1]`) se lee como su IPv4: con `http://127.0.0.1:P` declarado es producción, y sin
-  declaración vale como entorno local, igual que `127.0.0.1`.
+  declaración vale como entorno local, igual que `127.0.0.1`. Lo mismo vale para la IPv6 compatible con
+  IPv4, en desuso (`[::127.0.0.1]`, que el navegador escribe `[::7f00:1]`), y para el prefijo NAT64
+  `64:ff9b::/96` (`[64:ff9b::127.0.0.1]`, `[64:ff9b::7f00:1]`), tanto en el entorno como en lo declarado.
+  `[::1]` y `[::]` no cambian.
 - Falla cerrada: si no hay ninguna URL de producción declarada, solo se permite un entorno local
-  (`localhost`, `127.0.0.0/8`, `::1`).
+  (`localhost`, `127.0.0.0/8`, `::1`, y las formas IPv6 de arriba que contienen un `127.x`).
 - El runner envuelve todo adaptador y comprueba antes de `crear` y antes de `descartar`; el adaptador
   del proyecto puede comprobar además por su cuenta.
 - El runner también comprueba sin adaptador, antes de abrir el navegador: un journey hace clics y envía

@@ -148,3 +148,62 @@ test('S4: «J-1» no es un ID de journey: el uso incorrecto sale con 2 y «J-100
   assert.equal(s.stderr, 'No encontré el journey J-100 en cvdd/journeys/.\n');
   assert.equal(s.code, 1);
 });
+
+// --- S3 (cvdd-restantes): una sola forma de reemplazar, en línea y en bloque ---
+
+// Un sello con caracteres de RegExp, igual en dos RN no citadas y en un comentario: solo cambia el de RN-02.
+const RARO = 'sha256:(a+[b]*$1)';
+const OTRA = (valor, rn = 'RN-05') => `  ${rn}: { regla: "${valor}" }   # regla: ${valor}\n`;
+
+test('S3: en línea, con un sello de caracteres de RegExp, solo cambia RN-02 (otras RN y comentarios con el mismo valor quedan igual)', () => {
+  const journey = JOURNEY.replace(`  RN-02: { regla: "${VIEJO}" }\n`, `  # regla: ${RARO}\n  RN-02: { regla: "${RARO}" }   # antes: regla: ${RARO}\n${OTRA(RARO)}  RN-06: { regla: "${RARO}" }\n`);
+  const dir = proyecto({ journey });
+  const r = sellar('J-01', dir);
+  assert.equal(r.stderr, '');
+  assert.equal(r.stdout, `J-01: sello actualizado (RN-02, regla: ${RARO} → ${VIEJO}).\n`);
+  assert.equal(r.code, 0);
+  assert.equal(
+    leer(dir, RUTA),
+    journey.replace(`RN-02: { regla: "${RARO}" }`, `RN-02: { regla: "${VIEJO}" }`),
+  );
+});
+
+test('S3: en bloque, con un sello de caracteres de RegExp, solo cambia RN-02 (otras RN y comentarios con el mismo valor quedan igual)', () => {
+  const journey = JOURNEY.replace(
+    `  RN-02: { regla: "${VIEJO}" }\n`,
+    `  # regla: ${RARO}\n  RN-02:\n    # regla: ${RARO}\n    regla: "${RARO}"   # antes: regla: ${RARO}\n  RN-05:\n    regla: "${RARO}"\n${OTRA(RARO, 'RN-06')}`,
+  );
+  const dir = proyecto({ journey });
+  const r = sellar('J-01', dir);
+  assert.equal(r.stderr, '');
+  assert.equal(r.stdout, `J-01: sello actualizado (RN-02, regla: ${RARO} → ${VIEJO}).\n`);
+  assert.equal(r.code, 0);
+  assert.equal(leer(dir, RUTA), journey.replace(`    regla: "${RARO}"   # antes`, `    regla: "${VIEJO}"   # antes`));
+});
+
+test('S3: en bloque, regla y ejemplo se reemplazan cada uno en su línea, con comillas simples o sin comillas', () => {
+  const ej = 'Pide $80.000 → espera.';
+  const ej2 = 'Pide $90.000 → espera.';
+  const conEj = (e) => CONTRATO.replace('| ID | Regla | Estado | Fuente |\n|---|---|---|---|', '| ID | Regla | Ejemplo | Estado | Fuente |\n|---|---|---|---|---|')
+    .replace(/^\| (RN-\d+) \| (.*?) \| (Acordada|A confirmar) \|/gm, (_, id, regla, estado) => `| ${id} | ${regla} | ${id === 'RN-02' ? e : '—'} | ${estado} |`);
+  const contrato = conEj(ej2).replace(/Cuando un pedido .*? lo rechaza\./, REGLA_NUEVA);
+  const journey = JOURNEY.replace(`  RN-02: { regla: "${VIEJO}" }`, `  RN-02:\n    regla: '${VIEJO}'\n    ejemplo: ${sello(ej)}`);
+  const dir = proyecto({ contrato, journey });
+  const r = sellar('J-01', dir);
+  assert.equal(r.stderr, '');
+  assert.equal(r.code, 0);
+  assert.equal(leer(dir, RUTA), journey.replace(VIEJO, sello(REGLA_NUEVA)).replace(sello(ej), sello(ej2)));
+});
+
+test('S3: en línea, regla y ejemplo en la misma línea se reemplazan los dos', () => {
+  const ej = 'Pide $80.000 → espera.';
+  const ej2 = 'Pide $90.000 → espera.';
+  const conEj = (e) => CONTRATO.replace('| ID | Regla | Estado | Fuente |\n|---|---|---|---|', '| ID | Regla | Ejemplo | Estado | Fuente |\n|---|---|---|---|---|')
+    .replace(/^\| (RN-\d+) \| (.*?) \| (Acordada|A confirmar) \|/gm, (_, id, regla, estado) => `| ${id} | ${regla} | ${id === 'RN-02' ? e : '—'} | ${estado} |`);
+  const contrato = conEj(ej2).replace(/Cuando un pedido .*? lo rechaza\./, REGLA_NUEVA);
+  const journey = JOURNEY.replace(`{ regla: "${VIEJO}" }`, `{ regla: "${VIEJO}", ejemplo: "${sello(ej)}" }`);
+  const dir = proyecto({ contrato, journey });
+  const r = sellar('J-01', dir);
+  assert.equal(r.code, 0);
+  assert.equal(leer(dir, RUTA), journey.replace(VIEJO, sello(REGLA_NUEVA)).replace(sello(ej), sello(ej2)));
+});

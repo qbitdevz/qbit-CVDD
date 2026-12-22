@@ -9,9 +9,9 @@
 //   · env CVDD_URL_PRODUCCION — comma/space separated URLs or hostnames;
 //   · option `produccion` (string or list) — the runner passes the `produccion:` key of cvdd.yaml.
 // Matching is by hostname (scheme, port, path, any trailing dots and case are ignored: http://x and
-// https://x:8443 are the same machine; «[::ffff:a.b.c.d]» is read as the IPv4 a.b.c.d). URLs are read with the WHATWG parser, the same one fetch and page.goto use, so
+// https://x:8443 are the same machine; «[::ffff:a.b.c.d]», the deprecated «[::a.b.c.d]» and NAT64 «[64:ff9b::a.b.c.d]» are read as the IPv4 a.b.c.d). URLs are read with the WHATWG parser, the same one fetch and page.goto use, so
 // «https:/host» and «https:\\host» are https://host here too. Fail closed: an environment that is
-// not loopback (localhost, 127.0.0.0/8, ::1, and ::ffff:127.x as 127.x) is refused when no production URL is declared at all,
+// not loopback (localhost, 127.0.0.0/8, ::1, and ::ffff:127.x, ::127.x and 64:ff9b::127.x as 127.x) is refused when no production URL is declared at all,
 // and a declaration that is not a valid URL or hostname is an error, never an empty list.
 import { pathToFileURL } from 'node:url';
 import { isAbsolute } from 'node:path';
@@ -32,17 +32,29 @@ function aLista(v) {
   throw new ProduccionError(`${ERROR_TIPO} No se creó nada.`);
 }
 
-// Canonical host: lower case, no trailing dots (any number), and IPv4-mapped IPv6 read as its IPv4.
-// The WHATWG parser writes «[::ffff:127.0.0.1]» as «[::ffff:7f00:1]»; both reach 127.0.0.1.
+// Canonical host: lower case, no trailing dots (any number), and IPv6 forms that embed an IPv4 read as that IPv4:
+// IPv4-mapped («::ffff:a.b.c.d»), the deprecated IPv4-compatible («::a.b.c.d») and the NAT64 well-known prefix
+// («64:ff9b::/96»). The WHATWG parser writes «[::ffff:127.0.0.1]» as «[::ffff:7f00:1]», «[::127.0.0.1]» as
+// «[::7f00:1]» and «[64:ff9b::127.0.0.1]» as «[64:ff9b::7f00:1]»; all of them reach 127.0.0.1.
+// «[::1]» and «[::]» are not IPv4 in disguise: they stay as they are (the prefix «::» needs both 16-bit groups).
+const HEX = '[0-9a-f]{1,4}';
+const PUNTEADO = '\\d{1,3}(?:\\.\\d{1,3}){3}';
+const RE_IPV4_EMBEBIDA = [
+  // «::ffff:» and «::» (compatible) take two groups; NAT64 may drop leading zero groups («64:ff9b::1»).
+  new RegExp(`^\\[(?:::ffff:|::)(?:(${HEX}):(${HEX})|(${PUNTEADO}))\\]$`),
+  new RegExp(`^\\[64:ff9b::(?:(?:(${HEX}):)?(${HEX})|(${PUNTEADO}))\\]$`),
+];
+
 function limpiar(h) {
   const host = h.toLowerCase().replace(/\.+$/, '');
-  const hex = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
-  if (hex) {
-    const n = (parseInt(hex[1], 16) << 16) | parseInt(hex[2], 16);
+  for (const re of RE_IPV4_EMBEBIDA) {
+    const m = re.exec(host);
+    if (!m) continue;
+    if (m[3] !== undefined) return m[3];
+    const n = (parseInt(m[1] ?? '0', 16) << 16) | parseInt(m[2], 16);
     return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
   }
-  const punteado = /^\[::ffff:(\d{1,3}(?:\.\d{1,3}){3})\]$/.exec(host);
-  return punteado ? punteado[1] : host;
+  return host;
 }
 
 // Host as fetch would reach it and whether the text carried an explicit http(s) scheme;

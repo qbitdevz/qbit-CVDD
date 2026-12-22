@@ -9,7 +9,7 @@
 //   CVDD_URL_PRODUCCION  production URL(s); no journey runs against them, with or without an adapter
 import { test, expect } from '@playwright/test';
 import { resolve } from 'node:path';
-import { cargarConfig, cargarJourneys } from '../lib/journey.mjs';
+import { cargarConfig, cargarJourneys, textoProblema } from '../lib/journey.mjs';
 import { traducirJourney, mensajeComprobacion, mensajePaso, problemasPlan } from './traducir.mjs';
 import { ejecutarJourney } from './ejecutar.mjs';
 
@@ -32,7 +32,7 @@ if (!config) {
 let registrados = 0;
 for (const entrada of entradas) {
   if (entrada.problemas.length || !entrada.journey) {
-    falla(`${entrada.archivo} · journey inválido`, entrada.problemas.map((p) => `  · ${p.mensaje}`));
+    falla(`${entrada.archivo} · journey inválido`, entrada.problemas.map((p) => `  · ${textoProblema(p)}`));
     continue;
   }
   const journey = entrada.journey;
