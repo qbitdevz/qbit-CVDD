@@ -141,13 +141,18 @@ export function cargarConfig(raiz) {
   return { config: fuente ? config : null, problemas };
 }
 
+// Each problem is { codigo, mensaje } plus `donde` («paso 2», «comprobacion 1») when it belongs to one step or
+// check: the location travels as data and `mensaje` does not repeat it. `textoProblema` joins both back for
+// whoever prints the raw text.
+export const textoProblema = (p) => (p.donde ? `${p.donde}: ${p.mensaje}` : p.mensaje);
+
 // Validates the shape of one parsed journey. Returns { journey, problemas } where `journey`
 // has the defaults applied (ruta "/", modos = all three). `modo` is the `fuente.tipo` of cvdd.yaml:
 // `contrato.req` is required with «bcdd» and optional with «propia» (there are no requirements there;
 // citing one is reported by `cvdd lint`, which knows the source).
 export function validarJourney(data, roles, modo = 'bcdd') {
   const problemas = [];
-  const p = (codigo, mensaje) => problemas.push({ codigo, mensaje });
+  const p = (codigo, mensaje, donde) => problemas.push(donde ? { codigo, donde, mensaje } : { codigo, mensaje });
   if (!esMapa(data)) {
     p('forma', 'el journey tiene que ser un mapa de claves');
     return { journey: null, problemas };
@@ -203,14 +208,14 @@ export function validarJourney(data, roles, modo = 'bcdd') {
   if (!Array.isArray(data.pasos) || data.pasos.length === 0) p('forma', 'falta el campo «pasos» (lista de pasos)');
   else {
     data.pasos.forEach((paso, i) => {
-      const n = i + 1;
-      if (!esMapa(paso)) return p('forma', `paso ${n}: tiene que ser un mapa con ancla, dice y evento`);
-      if (!esTexto(paso.ancla)) p('forma', `paso ${n}: falta «ancla»`);
-      if (!esTexto(paso.dice)) p('forma', `paso ${n}: falta «dice»`);
+      const donde = `paso ${i + 1}`;
+      if (!esMapa(paso)) return p('forma', 'tiene que ser un mapa con ancla, dice y evento', donde);
+      if (!esTexto(paso.ancla)) p('forma', 'falta «ancla»', donde);
+      if (!esTexto(paso.dice)) p('forma', 'falta «dice»', donde);
       if (!EVENTOS.includes(paso.evento)) {
-        p('forma', `paso ${n}: evento «${paso.evento ?? ''}» inválido (${EVENTOS.join(', ')})`);
+        p('forma', `evento «${paso.evento ?? ''}» inválido (${EVENTOS.join(', ')})`, donde);
       } else if (paso.evento === 'cambio' && !(esTexto(paso.valor) || esNumero(paso.valor))) {
-        p('forma', `paso ${n}: falta «valor» (obligatorio con evento cambio)`);
+        p('forma', 'falta «valor» (obligatorio con evento cambio)', donde);
       }
     });
   }
@@ -219,10 +224,10 @@ export function validarJourney(data, roles, modo = 'bcdd') {
     p('falta-comprobacion', 'falta «comprobacion» (cómo se verifica el resultado en pantalla)');
   } else {
     data.comprobacion.forEach((item, i) => {
-      const n = i + 1;
-      if (!esMapa(item) || !esTexto(item.ancla)) return p('forma', `comprobacion ${n}: falta «ancla»`);
+      const donde = `comprobacion ${i + 1}`;
+      if (!esMapa(item) || !esTexto(item.ancla)) return p('forma', 'falta «ancla»', donde);
       if (typeof item.contiene !== 'string' && typeof item.no_contiene !== 'string') {
-        p('forma', `comprobacion ${n}: falta «contiene» o «no_contiene»`);
+        p('forma', 'falta «contiene» o «no_contiene»', donde);
       }
     });
   }

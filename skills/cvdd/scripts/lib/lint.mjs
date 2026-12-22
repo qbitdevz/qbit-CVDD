@@ -68,15 +68,13 @@ export function lintProyecto(raiz) {
       continue;
     }
     const id = typeof j.id === 'string' && RE_ID_JOURNEY.test(j.id) ? j.id : entrada.archivo;
-    const E_ = (mensaje) => E(id, mensaje);
-    const Eaqui = (donde, mensaje) => E(`${id}, ${donde}`, mensaje);
+    // `errorDelJourney` informa bajo «J-NN»; `errorEnParte` bajo «J-NN, paso 2» o «J-NN, comprobacion 1».
+    const errorDelJourney = (mensaje) => E(id, mensaje);
+    const errorEnParte = (donde, mensaje) => E(`${id}, ${donde}`, mensaje);
 
     for (const p of entrada.problemas) {
-      const mensaje = punto(p.mensaje);
-      if (/^(paso|comprobacion) \d+:/.test(mensaje)) {
-        const [donde, ...resto] = mensaje.split(': ');
-        Eaqui(donde, resto.join(': '));
-      } else E_(mensaje);
+      if (p.donde) errorEnParte(p.donde, punto(p.mensaje));
+      else errorDelJourney(punto(p.mensaje));
     }
 
     // Citas al contrato.
@@ -84,16 +82,16 @@ export function lintProyecto(raiz) {
     const rns = lista(c.rn).filter((x) => typeof x === 'string');
     rns.forEach((rn) => citadas.add(rn));
     if (propia) {
-      if (c.req !== undefined && c.req !== null) E_(`cita ${c.req}, pero las reglas propias no tienen requisitos: sacá «contrato.req» del journey.`);
-    } else if (typeof c.req === 'string' && !fuente.requisitos.has(c.req)) E_(`cita ${c.req}, que no existe en el contrato.`);
+      if (c.req !== undefined && c.req !== null) errorDelJourney(`cita ${c.req}, pero las reglas propias no tienen requisitos: sacá «contrato.req» del journey.`);
+    } else if (typeof c.req === 'string' && !fuente.requisitos.has(c.req)) errorDelJourney(`cita ${c.req}, que no existe en el contrato.`);
     const existentes = [];
     for (const rn of rns) {
       const r = fuente.reglas.get(rn);
-      if (!r) E_(`cita ${rn}, que no existe en ${fuente.en}.`);
+      if (!r) errorDelJourney(`cita ${rn}, que no existe en ${fuente.en}.`);
       else {
         existentes.push(r);
         if (ESTADOS_SIN_MISION.includes(norm(r.estado))) {
-          E_(`cita ${rn}, que está «${r.estado}» en ${fuente.en}; solo las reglas acordadas o vigentes llevan misión.`);
+          errorDelJourney(`cita ${rn}, que está «${r.estado}» en ${fuente.en}; solo las reglas acordadas o vigentes llevan misión.`);
         }
       }
     }
@@ -102,24 +100,24 @@ export function lintProyecto(raiz) {
     if (anclas) {
       lista(j.pasos).forEach((paso, i) => {
         if (esMapa(paso) && typeof paso.ancla === 'string' && paso.ancla.trim() && !anclas.has(paso.ancla)) {
-          Eaqui(`paso ${i + 1}`, `el ancla «${paso.ancla}» no aparece como data-cvdd-id en el código (${dondeBuscar}).`);
+          errorEnParte(`paso ${i + 1}`, `el ancla «${paso.ancla}» no aparece como data-cvdd-id en el código (${dondeBuscar}).`);
         }
       });
       lista(j.comprobacion).forEach((item, i) => {
         if (esMapa(item) && typeof item.ancla === 'string' && item.ancla.trim() && !anclas.has(item.ancla)) {
-          Eaqui(`comprobacion ${i + 1}`, `el ancla «${item.ancla}» no aparece como data-cvdd-id en el código (${dondeBuscar}).`);
+          errorEnParte(`comprobacion ${i + 1}`, `el ancla «${item.ancla}» no aparece como data-cvdd-id en el código (${dondeBuscar}).`);
         }
       });
     }
 
     // Textos para personas (§9).
-    if (typeof j.titulo === 'string') for (const m of revisarTexto(j.titulo)) E_(`«titulo» ${m}`);
+    if (typeof j.titulo === 'string') for (const m of revisarTexto(j.titulo)) errorDelJourney(`«titulo» ${m}`);
     lista(j.pasos).forEach((paso, i) => {
       if (esMapa(paso) && typeof paso.dice === 'string') {
-        for (const m of revisarTexto(paso.dice)) Eaqui(`paso ${i + 1}`, `«dice» ${m}`);
+        for (const m of revisarTexto(paso.dice)) errorEnParte(`paso ${i + 1}`, `«dice» ${m}`);
       }
     });
-    if (typeof j.espera === 'string') for (const m of revisarTexto(j.espera)) E_(`«espera» ${m}`);
+    if (typeof j.espera === 'string') for (const m of revisarTexto(j.espera)) errorDelJourney(`«espera» ${m}`);
 
     // Sello (§6.1): journey vencido si cambió la regla o su ejemplo.
     const cambiados = [];
@@ -132,17 +130,17 @@ export function lintProyecto(raiz) {
       if (tenia.ejemplo !== undefined && tenia.ejemplo !== ahora.ejemplo) cambiados.push(`el ejemplo de ${r.id}`);
     }
     if (cambiados.length) {
-      E_(`venció: desde que se selló cambió ${unir(cambiados)}. Revisá el journey y repetí la misión; si el cambio fue solo de redacción, una persona lo confirma con «cvdd sellar ${id}».`);
+      errorDelJourney(`venció: desde que se selló cambió ${unir(cambiados)}. Revisá el journey y repetí la misión; si el cambio fue solo de redacción, una persona lo confirma con «cvdd sellar ${id}».`);
     }
 
     // Origen de los datos.
     if (j.datos_origen === 'ejemplo-aprobado') {
       const conEjemplo = existentes.filter((r) => r.ejemplo !== undefined);
       if (!conEjemplo.length && existentes.length) {
-        E_(`«datos_origen» es ejemplo-aprobado, pero ninguna de las reglas que cita tiene un ejemplo en ${fuente.en}.`);
+        errorDelJourney(`«datos_origen» es ejemplo-aprobado, pero ninguna de las reglas que cita tiene un ejemplo en ${fuente.en}.`);
       }
       for (const r of conEjemplo.filter((x) => !x.ejemploAprobado)) {
-        E_(`«datos_origen» es ejemplo-aprobado, pero el ejemplo de ${r.id} termina en «(a confirmar)»: el cliente todavía no lo aprobó.`);
+        errorDelJourney(`«datos_origen» es ejemplo-aprobado, pero el ejemplo de ${r.id} termina en «(a confirmar)»: el cliente todavía no lo aprobó.`);
       }
     } else if (j.datos_origen === 'propuesto-por-agente') {
       W(id, `usa datos propuestos por el agente; pedir ejemplos aprobados en ${propia ? fuente.ruta : 'BCDD'}.`);
