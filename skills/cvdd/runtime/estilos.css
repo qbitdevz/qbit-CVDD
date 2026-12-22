@@ -10,7 +10,9 @@
 .cvdd-panel .cvdd-espera { padding: 0.5rem 0.75rem; background: #f1f4f8; border-radius: 6px; }
 .cvdd-panel ul { margin: 0.4rem 0; padding-left: 1.2rem; }
 .cvdd-panel label { display: block; margin: 0.75rem 0 0.25rem; }
+.cvdd-panel input { width: 100%; box-sizing: border-box; font: inherit; padding: 0.5rem; min-height: 2.75rem; }
+.cvdd-panel .cvdd-error { color: #a4161a; font-weight: 600; }
 .cvdd-panel textarea { width: 100%; box-sizing: border-box; min-height: 4.5rem; font: inherit; padding: 0.5rem; }
 .cvdd-panel .cvdd-botones { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
 .cvdd-panel button { font: inherit; padding: 0.5rem 0.9rem; min-height: 2.75rem; cursor: pointer; border-radius: 6px; border: 1px solid #5b6672; background: #fff; color: inherit; }
-.cvdd-panel button[data-cvdd-ui='aprobar'] { background: #146c43; border-color: #146c43; color: #fff; }
+.cvdd-panel button[data-cvdd-ui='aprobar'], .cvdd-panel button[data-cvdd-ui='empezar'] { background: #146c43; border-color: #146c43; color: #fff; }

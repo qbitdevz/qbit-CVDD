@@ -4,8 +4,9 @@
 //   · build de ayuda: el tour.
 // El resultado de una misión lanzada por la dirección se publica en `window.cvdd.ultimoResultado` y en el evento
 // `cvdd:resultado` de `window`; si la persona cierra la guía, en el evento `cvdd:abandono`; si algo falla al cerrar la
-// misión, en `cvdd:error` ({ mensaje }).
-export function arrancar({ modo, build, journeys, iniciarTour, iniciarMision }) {
+// misión, en `cvdd:error` ({ mensaje }); cuando termina el envío del resultado al receptor de la sesión, `cvdd:envio`
+// ({ ok, motivo? }). `entorno` es el entorno para el que se compiló el build de validacion (va en el resultado).
+export function arrancar({ modo, build, entorno, journeys, iniciarTour, iniciarMision }) {
   const buscar = (id) => {
     const j = journeys.find((x) => x.id === id);
     if (!j) throw new Error(`CVDD: no hay un journey «${id}» para este build.`);
@@ -21,7 +22,7 @@ export function arrancar({ modo, build, journeys, iniciarTour, iniciarMision }) 
     iniciarTour: (id, opciones) => iniciarTour(buscar(id), opciones),
     ...(iniciarMision
       ? {
-        iniciarMision: (id, opciones = {}) => iniciarMision(buscar(id), { build, ...opciones }),
+        iniciarMision: (id, opciones = {}) => iniciarMision(buscar(id), { build, entorno, ...opciones }),
       }
       : {}),
   };
@@ -41,6 +42,8 @@ export function arrancar({ modo, build, journeys, iniciarTour, iniciarMision }) 
     }
     iniciarMision(j, {
       build,
+      entorno,
+      alEnvio: avisar('cvdd:envio'),
       alTerminar: (r) => { api.ultimoResultado = r; avisar('cvdd:resultado')(r); },
       alAbandonar: avisar('cvdd:abandono'),
       alFriccion: avisar('cvdd:friccion'),

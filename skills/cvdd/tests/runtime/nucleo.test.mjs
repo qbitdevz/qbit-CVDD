@@ -200,3 +200,32 @@ test('armarResultado: una cita vacía queda en null', () => {
   assert.equal(r.build, null);
   assert.equal('req' in r.contrato, false);
 });
+
+// ── v0.3: persona y resultado para la evidencia ──────────────────────────────────────────────────────────
+import { validarPersona } from '../../runtime/nucleo.mjs';
+
+test('validarPersona: nombre, rol y organización, sin espacios de sobra y sin saltos de línea', () => {
+  assert.deepEqual(validarPersona({ nombre: '  Marta   Gómez ', rol: 'encargado', organizacion: ' Distribuidora Norte' }), { ok: true, persona: { nombre: 'Marta Gómez', rol: 'encargado', organizacion: 'Distribuidora Norte' } });
+  assert.deepEqual(validarPersona({ nombre: 'Ana\nPérez', rol: 'a\tb', organizacion: 'x' }).persona, { nombre: 'Ana Pérez', rol: 'a b', organizacion: 'x' });
+  for (const [campo, etiqueta] of [['nombre', 'tu nombre'], ['rol', 'tu rol'], ['organizacion', 'tu organización']]) {
+    const v = validarPersona({ nombre: 'a', rol: 'b', organizacion: 'c', [campo]: '   ' });
+    assert.deepEqual(v, { ok: false, campo, motivo: `Escribí ${etiqueta} para empezar.` });
+  }
+  assert.deepEqual(validarPersona({ nombre: 'a'.repeat(101), rol: 'b', organizacion: 'c' }), { ok: false, campo: 'nombre', motivo: 'Tu nombre es demasiado largo (100 caracteres como máximo).' });
+  assert.equal(validarPersona({ nombre: 'a\u0000b', rol: 'b', organizacion: 'c' }).ok, false);
+  assert.equal(validarPersona({ nombre: undefined, rol: 'b', organizacion: 'c' }).ok, false);
+  assert.equal(validarPersona(null).ok, false);
+});
+
+test('armarResultado: suma la persona, la huella, el entorno, el espacio y la fecha cuando se dan; sin ellos no cambia nada', () => {
+  const journey = { id: 'J-01', huella: '0123456789abcdef', contrato: { version: 2, req: 'REQ-03', rn: ['RN-02'] } };
+  const persona = { nombre: 'Marta Gómez', rol: 'encargado', organizacion: 'Distribuidora Norte' };
+  const r = armarResultado({
+    journey, build: 'abc123', resultado: 'aprobada', cita: null, comprobaciones: [], pasos: [], cierre: { duracion_s: 1, errores: 0, friccion: [] },
+    inicio: 'a', fin: 'b', persona, entorno: 'staging', espacio: 'esp-1', fecha: '2026-04-02T15:20:00-03:00',
+  });
+  assert.deepEqual({ persona: r.persona, huella: r.huella, entorno: r.entorno, espacio: r.espacio, fecha: r.fecha }, { persona, huella: '0123456789abcdef', entorno: 'staging', espacio: 'esp-1', fecha: '2026-04-02T15:20:00-03:00' });
+  assert.notEqual(r.persona, persona, 'es una copia');
+  const sin = armarResultado({ journey: { id: 'J-01', contrato: { version: 1, rn: ['RN-01'] } }, resultado: 'aprobada', cita: null, comprobaciones: [], pasos: [], cierre: { duracion_s: 1, errores: 0, friccion: [] }, inicio: 'a', fin: 'b' });
+  for (const k of ['persona', 'huella', 'entorno', 'espacio', 'fecha']) assert.equal(k in sin, false, k);
+});

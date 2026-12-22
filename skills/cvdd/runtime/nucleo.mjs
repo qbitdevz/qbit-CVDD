@@ -110,9 +110,33 @@ export function crearControlLimites(limites, reloj = Date.now) {
   };
 }
 
+// ── Persona ──────────────────────────────────────────────────────────────────────────────────────────────
+// La misión pregunta quién la hace antes del primer paso (docs/cvdd.md §7.2, §8.2): nombre, rol y organización van en la
+// evidencia. Cada campo es una línea de texto: se juntan los espacios y los saltos de línea, se recortan los extremos y se
+// rechazan los caracteres de control. → { ok: true, persona } o { ok: false, campo, motivo } con el primer problema.
+export const PERSONA_MAX = 100;
+const CAMPOS_PERSONA = [['nombre', 'tu nombre'], ['rol', 'tu rol'], ['organizacion', 'tu organización']];
+
+export function validarPersona(dada) {
+  const persona = {};
+  for (const [campo, etiqueta] of CAMPOS_PERSONA) {
+    const crudo = dada !== null && typeof dada === 'object' && typeof dada[campo] === 'string' ? dada[campo] : '';
+    const texto = crudo.replace(/\s+/g, ' ').trim();
+    const Etiqueta = `${etiqueta[0].toUpperCase()}${etiqueta.slice(1)}`;
+    if (texto === '') return { ok: false, campo, motivo: `Escribí ${etiqueta} para empezar.` };
+    if (/\p{Cc}/u.test(texto)) return { ok: false, campo, motivo: `${Etiqueta} tiene caracteres que no se pueden usar.` };
+    if ([...texto].length > PERSONA_MAX) return { ok: false, campo, motivo: `${Etiqueta} es demasiado largo (${PERSONA_MAX} caracteres como máximo).` };
+    persona[campo] = texto;
+  }
+  return { ok: true, persona };
+}
+
 // ── Resultado de la misión ───────────────────────────────────────────────────────────────────────────────
-// El objeto que recibe `alTerminar`. En v0.2 no se guarda en ningún archivo: la evidencia (§8.2) es de v0.3.
-export function armarResultado({ journey, build = null, resultado, cita, comprobaciones, pasos, cierre, inicio, fin }) {
+// El objeto que recibe `alTerminar`, que se descarga como archivo y que se envía al receptor de la sesión: de él sale la
+// evidencia (§8.2), el feedback (§8.3) o el reporte «no cumple» que escribe `registrarResultado` (v0.3). `persona`,
+// `entorno` (para qué entorno se compiló el build), `espacio` (el espacio de prueba del enlace) y `fecha` (con hora y zona
+// de quien hizo la misión) se suman solo si se dan; la huella sale del journey del bundle de validacion.
+export function armarResultado({ journey, build = null, resultado, cita, comprobaciones, pasos, cierre, inicio, fin, persona, entorno, espacio, fecha }) {
   if (!RESULTADOS.includes(resultado)) throw new Error(`resultado «${resultado}» inválido (${RESULTADOS.join(', ')})`);
   const c = journey.contrato;
   const texto = typeof cita === 'string' ? cita.trim() : '';
@@ -124,6 +148,11 @@ export function armarResultado({ journey, build = null, resultado, cita, comprob
     cita: texto === '' ? null : texto,
     contrato: { version: c.version, ...(c.req ? { req: c.req } : {}), rn: [...c.rn] },
     build,
+    ...(entorno === undefined ? {} : { entorno }),
+    ...(journey.huella ? { huella: journey.huella } : {}),
+    ...(persona === undefined ? {} : { persona: { ...persona } }),
+    ...(fecha === undefined ? {} : { fecha }),
+    ...(espacio === undefined ? {} : { espacio }),
     comprobacion: comprobaciones,
     pasos,
     duracion_s: cierre.duracion_s,

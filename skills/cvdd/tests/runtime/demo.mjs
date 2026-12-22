@@ -42,3 +42,42 @@ export async function sesionDeMision(demo, { build = 'build-demo' } = {}) {
   const [enlace] = sesion.enlaces;
   return { url: enlace.url, tenant: new URL(enlace.url).searchParams.get('tenant'), descartar: sesion.descartar };
 }
+
+// ── v0.3: la sesión de verdad ────────────────────────────────────────────────────────────────────────────
+// Corre `mision.mjs sesion` como proceso (con su receptor de resultados) sobre la demo, con la corrida en modo test registrada
+// como pasada, y espera a que imprima los enlaces. → { enlace, receptor, salida(), error(), terminar() }.
+export async function sesionConReceptor(demo, { build = 'build-demo', args = [] } = {}) {
+  const { spawn } = await import('node:child_process');
+  const { construirBundle } = await import('../../scripts/bundle/bundle.mjs');
+  const { registrarCorrida } = await import('../../scripts/playwright/publicacion.mjs');
+  const { RAIZ_REPO } = await import('./helpers.mjs');
+  const corridas = join(demo.dir, 'corridas-de-prueba');
+  for (const j of construirBundle(demo.dir, { modo: 'validacion', build }).bundle.journeys) {
+    registrarCorrida({ dir: corridas, journey: j.id, huella: j.huella, build, resultado: 'passed' });
+  }
+  const env = { ...process.env, CVDD_BUILD: build, CVDD_CORRIDAS: corridas, CVDD_ENTORNO: demo.url, CVDD_URL_PRODUCCION: '' };
+  const hijo = spawn(process.execPath, [join(RAIZ_REPO, 'skills', 'cvdd', 'scripts', 'mision.mjs'), 'sesion', demo.dir, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let salida = '';
+  let error = '';
+  hijo.stdout.on('data', (d) => { salida += d; });
+  hijo.stderr.on('data', (d) => { error += d; });
+  const cierre = new Promise((ok) => hijo.on('close', (codigo) => ok(codigo)));
+  const inicio = Date.now();
+  while (!salida.includes('Apretá Enter')) {
+    if (hijo.exitCode !== null || Date.now() - inicio > 20_000) throw new Error(`la sesión no entregó los enlaces:\n${salida}\n${error}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return {
+    enlace: /(http:\/\/127\.0\.0\.1:\d+\/\?\S+)/.exec(salida)[1],
+    receptor: /Receptor de resultados: (http:\/\/\S+) /.exec(salida)[1],
+    corridas,
+    salida: () => salida,
+    error: () => error,
+    // Enter: la sesión descarta los espacios y sale. → el código de salida.
+    async terminar() {
+      if (hijo.exitCode === null) hijo.stdin.write('\n');
+      return cierre;
+    },
+    matar: () => { if (hijo.exitCode === null) hijo.kill('SIGKILL'); },
+  };
+}
