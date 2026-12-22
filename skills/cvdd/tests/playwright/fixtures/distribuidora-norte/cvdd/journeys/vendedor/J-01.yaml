@@ -9,7 +9,7 @@ contrato:
   rn: [RN-02]
 sello:
   RN-02: { regla: "sha256:0d21927f8dce" }
-datos_origen: propuesto-por-agente   # el contrato v2 todavía no tiene columna Ejemplo
+datos_origen: propuesto-por-agente   # RN-02 no tiene Ejemplo aprobado en el contrato v2
 datos:
   vendedor: "Lucas Ferreyra"
   comprador: { nombre: "Almacén Sur", credito_disponible: 50000 }

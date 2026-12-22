@@ -129,7 +129,7 @@ test('huella: cambia si cambia un paso o una comprobación; no si cambian un com
   const dir = copiarEjemplo();
   const base = huellaJourney(journeyDelEjemplo(dir));
   assert.match(base, /^[0-9a-f]{16}$/);
-  reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', 'propuesto-por-agente   # el contrato v2 todavía no tiene columna Ejemplo', 'propuesto-por-agente   # otro comentario');
+  reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', 'propuesto-por-agente   # RN-02 no tiene Ejemplo aprobado en el contrato v2', 'propuesto-por-agente   # otro comentario');
   assert.equal(huellaJourney(journeyDelEjemplo(dir)), base);
   reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', 'contiene: "Esperando aprobación"', 'contiene: "Esperando la aprobación"');
   const cambiada = huellaJourney(journeyDelEjemplo(dir));

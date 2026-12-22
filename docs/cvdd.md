@@ -487,6 +487,21 @@ La salida de Playwright (`test-results/`, `playwright-report/`) no se versiona.
 Una misión solo se ofrece al cliente si su journey pasó en modo `test` sobre el mismo build. El
 cliente nunca recibe una misión que ya falla.
 
+Cómo se comprueba (v0.2):
+
+- Cada corrida del runner de Playwright deja un registro por journey en `test-results/cvdd/J-NN.json`
+  (o en la carpeta de `CVDD_CORRIDAS`): `{ cvdd, journey, build, huella, resultado, fecha }`. Es salida de
+  ejecución: no se versiona. Una corrida nueva reemplaza a la anterior, así que si ahora falla deja de valer
+  la que había pasado.
+- El **build** es `CVDD_BUILD` (en CI, el commit) o, sin ella, el commit de git abreviado; con cambios
+  sin confirmar termina en `+sucio`. Un build `+sucio` o sin id no se ofrece nunca.
+- La **huella** (16 hex de SHA-256) resume lo que se probó: pasos, comprobaciones, límites, datos y contrato.
+  No cambia con comentarios ni con el orden de las claves.
+- `mision.mjs preparar` (sección 11.1) no ofrece una misión si no hay corrida, si pasó sobre otro build, si
+  falló o si el journey cambió después de la corrida, y dice cuál es el motivo. Con `--dist <carpeta>` usa el
+  build y las huellas de `cvdd/misiones.json` que deja el build de validación: se ofrece lo que el build
+  contiene de verdad.
+
 ### 7.2 Entorno de misión: backend real, datos efímeros
 
 Las misiones corren contra el **backend real** de staging. No se interceptan ni simulan respuestas de
@@ -543,6 +558,11 @@ En la v0.1 la guarda funciona así:
   se avisa; si la regla pasó, el error del descarte se lanza.
 - El runner busca el adaptador en `CVDD_SIEMBRA` y, si no está, en `siembra` de `cvdd.yaml`.
 
+En modo misión, `mision.mjs sesion` usa el adaptador de siembra (`siembra` de `cvdd.yaml` o `CVDD_SIEMBRA`,
+siempre a través de la guarda de producción) para crear un espacio efímero por misión y arma el enlace del
+cliente con el acceso de ese espacio, la `ruta` del journey y `cvdd=J-NN`. Al apretar Enter o Ctrl+C descarta
+los espacios. Sin adaptador no hay sesión: cada misión usa su espacio.
+
 ### 7.3 Activación en el build
 
 CVDD se controla con una variable **de compilación**, no de ejecución, para que el código que no se usa
@@ -560,6 +580,50 @@ comparando los bundles.
 
 Los atributos `data-cvdd-id` sí quedan en el código de negocio. Es el único punto de contacto, y es el
 mismo patrón que `data-testid`.
+
+#### Cómo se conecta en Vite
+
+El plugin `cvdd()` (`skills/cvdd/scripts/vite/index.mjs`) define la constante `__CVDD_MODO__` y entrega los
+journeys como el módulo virtual `virtual:cvdd`. La aplicación tiene un solo punto de contacto:
+
+```js
+// src/cvdd.js, cargado desde la entrada de la aplicación
+if (typeof __CVDD_MODO__ !== 'undefined' && __CVDD_MODO__ !== 'off') import('virtual:cvdd');
+```
+
+```js
+// vite.config.mjs
+import { cvdd } from '<carpeta de la skill>/scripts/vite/index.mjs';
+export default defineConfig({ plugins: [cvdd({ raiz: __dirname })] });
+```
+
+- `off`: la rama es código muerto y no queda nada de CVDD en el bundle.
+- `ayuda`: entra solo el tour y los journeys con modo `ayuda`, sin comprobaciones, límites ni contrato.
+- `validacion`: entran tour y misión, y el build deja `cvdd/misiones.json` con el build y la huella de cada
+  misión.
+- `vite build` usa `mode` «production»: el build de misión se hace con
+  `CVDD_MODO=validacion vite build --mode staging`. Con `validacion` y `mode` «production» el plugin corta
+  antes de generar nada. El proyecto puede declarar qué es producción con la opción `esProduccion`, y el
+  entorno de las misiones (`entorno_mision`, `CVDD_ENTORNO`) pasa por la guarda de la sección 7.2.
+- Un journey inválido corta el build en `ayuda` y `validacion`; con `off` no se leen.
+- Con `?cvdd=J-NN` en la dirección, el build de `validacion` abre la misión (con `&cvdd-modo=ayuda`, el
+  tour) y el de `ayuda` abre el tour. `window.cvdd` deja `iniciarTour(id)` y `iniciarMision(id)` para un botón
+  propio, y el resultado llega a `alTerminar`, a `window.cvdd.ultimoResultado` y al evento `cvdd:resultado`.
+- Probado con Vite 8 y Driver.js 1.14; el servidor de desarrollo de Vite todavía no está probado.
+
+#### Receta genérica (webpack, Next, esbuild)
+
+1. Definir `__CVDD_MODO__` con el valor de `CVDD_MODO` (`define` de esbuild, `DefinePlugin` de webpack,
+   `env`/`define` de Next).
+2. Poner el mismo punto de contacto, con la importación dinámica de un módulo propio que importe
+   `runtime/arranque.mjs`, `runtime/tour.mjs` (y `runtime/mision.mjs` si el modo es `validacion`).
+3. Generar los journeys con
+   `node <skill>/scripts/bundle/generar.mjs --modo validacion --para staging --salida cvdd-bundle.json`.
+   La herramienta tiene que cargar CSS (Driver.js trae `driver.css`). `--para produccion`, o no decir
+   `--para`, rechaza `validacion`.
+
+La verificación de la etapa v0.2 compila la demo sin CVDD y con `CVDD_MODO=off` y compara los archivos que
+emite Vite: son idénticos byte a byte (`skills/cvdd/tests/runtime/off.test.mjs`).
 
 ## 8. Resultados de una misión
 
@@ -667,7 +731,7 @@ instalador de un comando.
 |---|---|
 | Hay contrato y una pantalla terminada sin journey | **Compilar:** lee el contrato y el Recorrido de BCDD y escribe los journeys |
 | Antes de ofrecer misiones o en CI | **Verificar:** corre el lint y los journeys en modo `test` |
-| Se va a hacer una sesión con el cliente | **Misión:** prepara el entorno, la lista de misiones y el mensaje |
+| Se va a hacer una sesión con el cliente | **Misión:** `mision.mjs preparar` lista las misiones que se pueden ofrecer y arma el mensaje; `mision.mjs sesion` abre un espacio efímero por misión y da los enlaces (sección 7.2) |
 | Llegan resultados de misiones | **Registrar:** escribe evidencia o feedback y propone el paso en BCDD, sin darlo |
 | Piden estado o fricción | **Informe:** cobertura, vencidos, resultados y fricción |
 
@@ -736,8 +800,8 @@ Cada etapa aporta valor sola. Si el proyecto se detiene en v0.1, igual queda alg
 
 | Etapa | Contenido | Valor |
 |---|---|---|
-| **v0.1** | Formato de journey, sello, lint, ejecución en Playwright | Tests de aceptación que citan el contrato y detectan reglas cambiadas |
-| **v0.2** | Runner de tour y misión sobre Driver.js, `CVDD_MODO`, adaptador de siembra | Validación del cliente sobre el sistema real |
+| **v0.1** | Formato de journey, sello, lint, ejecución en Playwright *(entregada)* | Tests de aceptación que citan el contrato y detectan reglas cambiadas |
+| **v0.2** | Runner de tour y misión sobre Driver.js, `CVDD_MODO` (plugin de Vite y receta genérica), adaptador de siembra, regla de publicación y modo Misión de la skill *(entregada)* | Validación del cliente sobre el sistema real |
 | **v0.3** | Evidencia, feedback y reporte "no cumple" con test en rojo | Cierra el ciclo con BCDD y ODD |
 | **v0.4** | Modo ayuda en producción, tours de novedades desde Cambios de BCDD, eventos PostHog | Onboarding y medición de fricción |
 | **v0.5** | Agente ingenuo: un LLM con navegador intenta la misión solo con el texto simple | Detectar textos o pantallas confusas antes del cliente |
