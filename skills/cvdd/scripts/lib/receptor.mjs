@@ -5,30 +5,87 @@
 //   · la clave de la sesión (al azar, una por sesión, en el fragmento del enlace) es obligatoria: 401 sin ella;
 //   · CORS solo para el origen del entorno de las misiones: otro `Origin` es 403 y sin cabeceras CORS (el preflight también);
 //   · el `Host` tiene que ser el del receptor (contra DNS rebinding);
+//   · escucha solo en una dirección concreta: una IP (no 0.0.0.0, ni 0.0.0.0/8, ni ::, en ninguna escritura) o `localhost`; y
+//     después de abrir comprueba que la dirección real no sea la no especificada;
 //   · solo las misiones y los espacios de prueba de esta sesión (403), una sola vez cada resultado (409) y hasta 5 por misión
 //     (429): quien tenga la clave no puede llenar el disco;
 //   · tamaño máximo del cuerpo (413), tipo application/json (415), JSON válido y esquema estricto (400);
-//   · lo que `registrarResultado` rechaza (journey vencido, otro build…) es 422. Con cualquier rechazo no se escribe nada.
+//   · lo que `registrarResultado` rechaza (journey vencido, otro build…) es 422; que no se pueda escribir (carpeta que sale del
+//     proyecto) o que el resultado ya se registrara, 409. Con cualquier rechazo no se escribe nada.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import { validarResultado } from './resultado.mjs';
 
 export const MAX_BYTES_PREDETERMINADO = 64 * 1024;
 export const MAX_RESULTADOS_POR_MISION = 5;
-const COMODINES = new Set(['', '0.0.0.0', '::', '[::]']);
-export const esHostComodin = (host) => COMODINES.has(String(host).trim());
 const LOCALES = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
-const STATUS_DE = { esquema: 400, escritura: 500, proyecto: 500 };
+const STATUS_DE = { esquema: 400, escritura: 409, duplicado: 409, proyecto: 500 };
+
+// ── El host del receptor ─────────────────────────────────────────────────────────────────────────────────────
+// Los 8 grupos de 16 bits de una dirección IPv6 en la forma que deja `new URL` (grupos hexadecimales y, como mucho, un `::`).
+function gruposIPv6(canonica) {
+  const [izq, der] = canonica.split('::');
+  const de = (t) => (t ? t.split(':') : []);
+  const a = de(izq);
+  const b = de(der);
+  const ceros = der === undefined ? [] : Array(8 - a.length - b.length).fill('0');
+  return [...a, ...ceros, ...b].map((g) => parseInt(g, 16));
+}
+// ¿Es una dirección «no especificada» (la que escucha en todas las interfaces)? 0.0.0.0/8 (todo el bloque «esta red»), `::` y su
+// forma IPv4 mapeada (::ffff:0.0.0.0/104). Acepta la dirección tal cual la devuelve `server.address()`.
+function esNoEspecificada(direccion) {
+  const t = isIP(direccion);
+  if (t === 4) return Number(direccion.split('.')[0]) === 0;
+  if (t !== 6) return false;
+  let canonica;
+  try { canonica = new URL(`http://[${direccion}]`).hostname.slice(1, -1); } catch { return false; }
+  const g = gruposIPv6(canonica);
+  return g.every((x) => x === 0) || (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff && g[6] >> 8 === 0);
+}
+
+// Cómo normalizaría esa cadena un navegador o la red (`0`, `0x0`, `00.0.0.0` y `0.0.0.0.` son 0.0.0.0): si queda en una
+// dirección no especificada, es un comodín aunque no esté escrito como `0.0.0.0`.
+function normalizadaComoUrl(texto) {
+  try { return new URL(`http://${texto.includes(':') ? `[${texto}]` : texto}`).hostname.replace(/^\[|\]$/g, ''); } catch { return null; }
+}
+
+const MOTIVO_COMODIN = 'tiene que ser una dirección concreta (por ejemplo 127.0.0.1), no 0.0.0.0 (ni 0.0.0.0/8) ni ::: el enlace de cada misión la lleva.';
+const MOTIVO_NO_IP = 'tiene que ser una dirección IP (por ejemplo 127.0.0.1 o ::1) o localhost: un nombre de host no se resuelve, porque el enlace de cada misión lleva la dirección tal cual.';
+
+// → { ok: true, host } con el host en su forma canónica (IPv6 sin corchetes, en minúsculas y abreviado), o
+//   { ok: false, comodin, motivo }. Solo vale una dirección IP concreta tal cual la reconoce `net.isIP` (ni `0x7f.1` ni `127.1`) o
+//   `localhost`: otro nombre de host no se resuelve (podría resolverse a todas las interfaces o cambiar entre el enlace y el uso).
+export function validarHostReceptor(dado) {
+  const crudo = String(dado ?? '').trim();
+  const sin = /^\[.*\]$/.test(crudo) ? crudo.slice(1, -1) : crudo;
+  const comodin = (c) => ({ ok: false, comodin: c, motivo: c ? MOTIVO_COMODIN : MOTIVO_NO_IP });
+  if (sin === '') return comodin(true);
+  const normalizada = normalizadaComoUrl(sin);
+  if (normalizada !== null && esNoEspecificada(normalizada)) return comodin(true);
+  if (sin.toLowerCase() === 'localhost') return { ok: true, host: 'localhost' };
+  const tipo = isIP(sin);
+  if (tipo === 0 || sin.includes('%')) return comodin(false);
+  if (tipo === 4) return { ok: true, host: sin };
+  return { ok: true, host: normalizada };
+}
+export const esHostComodin = (host) => {
+  const v = validarHostReceptor(host);
+  return !v.ok && v.comodin;
+};
 
 const huella = (t) => createHash('sha256').update(t).digest();
 const mismaClave = (a, b) => timingSafeEqual(huella(a), huella(b));
 
-export function crearReceptor({ token, origenes, registrar, alRegistrar, maxBytes = MAX_BYTES_PREDETERMINADO }) {
+// `alError(error)`: un error del servidor después de abrir (por ejemplo, sin descriptores de archivo). El servidor conserva su
+// manejador de `error` toda la sesión (sin él, Node tira el proceso y los espacios de prueba quedan sin descartar): `alError`
+// avisa a quien tiene la sesión, que la termina por el camino normal. Sin él, se escribe por stderr.
+export function crearReceptor({ token, origenes, registrar, alRegistrar, alError, maxBytes = MAX_BYTES_PREDETERMINADO }) {
   if (typeof token !== 'string' || token.length < 16) throw new Error('el receptor necesita una clave de sesión de 16 caracteres o más');
   const permitidos = new Set();
   const permitir = (lista) => { for (const o of lista ?? []) { try { permitidos.add(new URL(o).origin); } catch { /* no es una dirección: no permite nada */ } } };
   permitir(origenes);
-  let misiones = new Map(); // id → { espacio, build, huella }
+  let misiones = new Map(); // id → { espacio, build, huella, entorno }
   const hechos = new Set(); // `${journey}|${espacio}|${inicio}`: cada resultado se registra una vez
   const porMision = new Map(); // `${journey}|${espacio}` → cuántos se registraron
   let hosts = new Set();
@@ -38,6 +95,18 @@ export function crearReceptor({ token, origenes, registrar, alRegistrar, maxByte
       if (!res.headersSent) responder(req, res, 500, { ok: false, error: 'el receptor no pudo atender el pedido.' });
       else res.destroy();
     });
+  });
+  let abriendo = null; // cómo fallar `iniciar` mientras se abre; null una vez abierto
+  server.on('error', (e) => {
+    if (abriendo) {
+      const falla = abriendo;
+      abriendo = null;
+      falla(e);
+      return;
+    }
+    try {
+      (alError ?? ((x) => console.error(`CVDD: el receptor de resultados falló: ${x?.code ?? x?.message ?? x}.`)))(e);
+    } catch { /* quien avisa no puede tirar el proceso */ }
   });
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
@@ -59,17 +128,28 @@ export function crearReceptor({ token, origenes, registrar, alRegistrar, maxByte
     setTimeout(() => req.destroy(), 2_000).unref();
   }
 
-  async function leerCuerpo(req) {
-    const largo = req.headers['content-length'];
-    if (largo !== undefined && Number(largo) > maxBytes) return null;
-    const trozos = [];
-    let total = 0;
-    for await (const t of req) {
-      total += t.length;
-      if (total > maxBytes) return null;
-      trozos.push(t);
-    }
-    return Buffer.concat(trozos).toString('utf8');
+  // Lee el cuerpo sin cortarlo: al pasarse del máximo se deja de acumular y se contesta 413 con la conexión viva (lo que sigue llegando
+  // lo descarta `responder`, hasta un tope). → el texto, o null si se pasó del máximo o la conexión se cortó.
+  function leerCuerpo(req) {
+    return new Promise((ok) => {
+      const largo = req.headers['content-length'];
+      if (largo !== undefined && Number(largo) > maxBytes) return ok(null);
+      const trozos = [];
+      let total = 0;
+      let listo = false;
+      const fin = (valor) => { if (!listo) { listo = true; ok(valor); } };
+      req.on('data', (t) => {
+        if (listo) return;
+        total += t.length;
+        if (total > maxBytes) return fin(null);
+        trozos.push(t);
+        return undefined;
+      });
+      req.on('end', () => fin(Buffer.concat(trozos).toString('utf8')));
+      req.on('error', () => fin(null));
+      req.on('close', () => fin(null));
+      return undefined;
+    });
   }
 
   async function manejar(req, res) {
@@ -117,7 +197,7 @@ export function crearReceptor({ token, origenes, registrar, alRegistrar, maxByte
     if ((porMision.get(delaMision) ?? 0) >= MAX_RESULTADOS_POR_MISION) return rechazar(429, `esa misión ya tiene ${MAX_RESULTADOS_POR_MISION} resultados registrados en esta sesión.`, cors);
 
     let r;
-    try { r = registrar(resultado, { build: mision.build, huella: mision.huella }); } catch { return rechazar(500, 'no se pudo registrar el resultado.', cors); }
+    try { r = registrar(resultado, { build: mision.build, huella: mision.huella, entorno: mision.entorno }); } catch { return rechazar(500, 'no se pudo registrar el resultado.', cors); }
     if (!r.ok) return rechazar(STATUS_DE[r.codigo] ?? 422, r.motivo, cors);
     hechos.add(clave);
     porMision.set(delaMision, (porMision.get(delaMision) ?? 0) + 1);
@@ -126,26 +206,37 @@ export function crearReceptor({ token, origenes, registrar, alRegistrar, maxByte
   }
 
   return {
-    // → { host, puerto, url }
-    iniciar({ host = '127.0.0.1', puerto = 0 } = {}) {
-      if (COMODINES.has(host)) return Promise.reject(new Error('el host del receptor tiene que ser una dirección concreta (no 0.0.0.0 ni ::): el enlace de la misión la lleva.'));
+    // → { host, puerto, url }. `host`: una IP concreta o `localhost` (ver validarHostReceptor); se devuelve en su forma canónica.
+    iniciar({ host: dado = '127.0.0.1', puerto = 0 } = {}) {
+      const v = validarHostReceptor(dado);
+      if (!v.ok) return Promise.reject(new Error(v.comodin ? 'el host del receptor tiene que ser una dirección concreta (no 0.0.0.0 ni ::): el enlace de la misión la lleva.' : `el host del receptor ${v.motivo}`));
+      const host = v.host;
       return new Promise((ok, no) => {
-        server.once('error', (e) => no(new Error(`no se pudo abrir el receptor en ${host}:${puerto}: ${e.code ?? e.message}.`)));
+        abriendo = (e) => no(new Error(`no se pudo abrir el receptor en ${host}:${puerto}: ${e.code ?? e.message}.`));
         server.listen({ host, port: puerto }, () => {
-          server.removeAllListeners('error');
-          const real = server.address().port;
-          const base = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-          hosts = new Set([`${base}:${real}`.toLowerCase(), ...(LOCALES.has(host.toLowerCase()) ? [`127.0.0.1:${real}`, `localhost:${real}`, `[::1]:${real}`] : [])]);
-          ok({ host, puerto: real, url: `http://${base}:${real}` });
+          abriendo = null;
+          const real = server.address();
+          // Que se pidiera una dirección concreta no basta: si el sistema abrió en todas las interfaces, no se usa.
+          if (real && typeof real === 'object' && esNoEspecificada(real.address)) {
+            server.close(() => no(new Error(`el receptor quedó escuchando en todas las interfaces (${real.address}) en vez de en ${host}: no se usa.`)));
+            server.closeAllConnections();
+            return;
+          }
+          const base = host.includes(':') ? `[${host}]` : host;
+          hosts = new Set([`${base}:${real.port}`.toLowerCase(), ...(LOCALES.has(host.toLowerCase()) ? [`127.0.0.1:${real.port}`, `localhost:${real.port}`, `[::1]:${real.port}`] : [])]);
+          ok({ host, puerto: real.port, url: `http://${base}:${real.port}` });
         });
       });
     },
-    // `lista`: [{ id, espacio, build, huella }], las misiones de esta sesión con su espacio de prueba y lo que se ofreció.
+    // `lista`: [{ id, espacio, build, huella, entorno }], las misiones de esta sesión con su espacio de prueba y lo que se ofreció
+    // (`entorno`: para qué entorno se compiló el build, o null si no se sabe).
     // `origenes`: además de los del constructor, los del entorno de las misiones (se conocen cuando termina la siembra).
     habilitar(lista, { origenes: otros } = {}) {
       permitir(otros);
-      misiones = new Map(lista.map((m) => [m.id, { espacio: m.espacio, build: m.build, huella: m.huella }]));
+      misiones = new Map(lista.map((m) => [m.id, { espacio: m.espacio, build: m.build, huella: m.huella, entorno: m.entorno ?? null }]));
     },
+    // El servidor HTTP (para las pruebas: provocar un error del servidor).
+    get servidor() { return server; },
     cerrar() {
       return new Promise((ok) => {
         if (!server.listening) return ok();

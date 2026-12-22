@@ -24,29 +24,35 @@
 // «Descargar resultado» (un JSON) que se ingresa con
 //   mision.mjs registrar <archivo> [carpeta] [--corridas CARPETA]
 // Las dos entradas pasan por la misma función, `registrarResultado` (lib/registrar.mjs): escribe la evidencia, el feedback o
-// el reporte «no cumple» en cvdd/ (nunca sobrescribe, nunca toca bcdd/) y propone —sin darlo— el paso en BCDD.
+// el reporte «no cumple» en cvdd/ (nunca sobrescribe, nunca toca bcdd/) y propone —sin darlo— el paso en BCDD. Un resultado se
+// registra una sola vez (también entre el receptor y `registrar`), no puede ser anterior a la sesión, y su entorno tiene que ser
+// uno donde se permite validacion y, con `--dist`, el del build que se ofreció. El receptor escucha solo en una IP concreta o
+// localhost (`--receptor-host`): una dirección no especificada, escrita como se escriba, es uso incorrecto (2).
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { construirBundle } from './bundle/bundle.mjs';
+import { construirJourneys } from './bundle/bundle.mjs';
 import { idBuild, validarIdBuild } from './bundle/build-id.mjs';
 import { cargarFuente } from './lib/fuente.mjs';
 import { cargarConfig, cargarJourneys, RE_ID_JOURNEY } from './lib/journey.mjs';
 import { lintProyecto } from './lib/lint.mjs';
-import { crearReceptor, esHostComodin, MAX_BYTES_PREDETERMINADO } from './lib/receptor.mjs';
+import { crearReceptor, MAX_BYTES_PREDETERMINADO, validarHostReceptor } from './lib/receptor.mjs';
 import { formatearRegistro, registrarResultado } from './lib/registrar.mjs';
 import { dirCorridas, verificarPublicacion } from './playwright/publicacion.mjs';
 import { cargarAdaptador, verificarNoProduccion } from './playwright/siembra.mjs';
 import { accesoAbsoluto, urlInicio } from './playwright/traducir.mjs';
 
 // ── Preparar ─────────────────────────────────────────────────────────────────────────────────────────────
-// → { ok, raiz, entorno, build, errores, avisos, misiones: [{ id, titulo, rol, ruta, huella, ok, motivo? }] }.
+// → { ok, raiz, entorno, entornoBuild, build, errores, avisos, misiones: [{ id, titulo, rol, ruta, huella, ok, motivo? }] }.
 // `ok` es que haya al menos una misión para ofrecer y ningún error general (lint, entorno, producción).
+// `entorno` es la URL del entorno de las misiones; `entornoBuild`, el NOMBRE del entorno para el que se compiló el build (staging…): lo
+// dice `cvdd/misiones.json` del `--dist`, y es null sin `--dist` (o con un dist anterior que no lo traía): en ese caso solo se sabe que
+// el entorno de cada resultado tiene que ser uno donde se permite validacion.
 export async function prepararMisiones({ raiz, env = process.env, entorno, build, dist, corridas } = {}) {
   const errores = [];
   const avisos = [];
-  const resultado = (extra = {}) => ({ ok: false, raiz, entorno: null, build: null, errores, avisos, misiones: [], ...extra });
+  const resultado = (extra = {}) => ({ ok: false, raiz, entorno: null, entornoBuild: null, build: null, errores, avisos, misiones: [], ...extra });
 
   const lint = lintProyecto(raiz);
   errores.push(...lint.errores);
@@ -68,21 +74,23 @@ export async function prepararMisiones({ raiz, env = process.env, entorno, build
     return resultado({ entorno: destino });
   }
 
-  const r = construirBundle(raiz, { modo: 'validacion' });
+  const r = construirJourneys(raiz, { modo: 'validacion' });
   if (!r.ok) {
     errores.push(...r.problemas);
     return resultado({ entorno: destino });
   }
-  const candidatas = r.bundle.journeys.filter((j) => j.modos.includes('mision'));
+  const candidatas = r.journeys.filter((j) => j.modos.includes('mision'));
 
   // Con --dist se ofrece lo que el build de misión trae de verdad (su build y la huella de cada journey).
   let idDelBuild;
+  let entornoBuild = null;
   let huellas = null;
   if (dist) {
     try {
       const m = JSON.parse(readFileSync(resolve(dist, 'cvdd', 'misiones.json'), 'utf8'));
       if (m?.cvdd !== 1 || !Array.isArray(m.journeys)) throw new Error('formato');
       idDelBuild = m.build ?? null;
+      entornoBuild = typeof m.entorno === 'string' && m.entorno.trim() !== '' ? m.entorno.trim().normalize('NFC').toLowerCase() : null;
       huellas = new Map(m.journeys.map((j) => [j.id, j.huella]));
     } catch {
       errores.push(`no se pudo leer cvdd/misiones.json en ${resolve(dist)}: ¿es un build de validacion?`);
@@ -116,7 +124,7 @@ export async function prepararMisiones({ raiz, env = process.env, entorno, build
     const v = veredictos.get(j.id) ?? { ok: false, motivo: `${j.id}: no está en el build de misión (cvdd/misiones.json): compilalo otra vez con CVDD_MODO=validacion.` };
     return { ...base, ...v };
   });
-  return { ok: misiones.some((m) => m.ok), raiz, entorno: destino, build: idDelBuild ?? null, errores, avisos, misiones };
+  return { ok: misiones.some((m) => m.ok), raiz, entorno: destino, entornoBuild, build: idDelBuild ?? null, errores, avisos, misiones };
 }
 
 export function mensajeCliente(misiones, enlaces = new Map()) {
@@ -291,7 +299,8 @@ const USO = `Uso:
   mision.mjs sesion [carpeta] [--journey J-NN]... [--max-horas H] [--max-segundos-crear S] [--receptor-host H] [--receptor-puerto P] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
   mision.mjs registrar <archivo> [carpeta] [--corridas CARPETA]
   --receptor-host H, --receptor-puerto P: dónde escucha el receptor de resultados de la sesión (127.0.0.1 y un puerto libre si no
-    se dice). Tiene que ser una dirección concreta (no 0.0.0.0 ni ::): el enlace de cada misión la lleva.
+    se dice). H tiene que ser una dirección IP concreta (no 0.0.0.0, ni 0.0.0.0/8, ni ::, escritos como se escriban) o localhost: el
+    enlace de cada misión la lleva y un nombre de host no se resuelve.
   registrar: ingresa el resultado que el navegador dejó descargar («Descargar resultado») con las mismas validaciones que el
     receptor: escribe la evidencia, el feedback o el reporte «no cumple» en cvdd/ y propone el paso en BCDD, sin darlo.
   --max-horas H: tiempo máximo de la sesión, en horas (4 si no se dice; también CVDD_SESION_MAX_H). Puede llevar decimales.
@@ -339,6 +348,8 @@ export function maxSegundosCrear({ opcion, env = process.env } = {}) {
 let salidaRota = false;
 let forzarSalida = false;
 let alRomperSalida = () => {};
+// El servidor del receptor falló después de abrir (por ejemplo, sin descriptores de archivo): la sesión se termina por el camino normal.
+let alFallarElReceptor = () => {};
 
 // Escribe en la salida estándar y dice si llegó: false si el flujo ya estaba roto o la escritura falló (EPIPE).
 const escribirSalida = (texto) => new Promise((ok) => {
@@ -441,8 +452,11 @@ async function principal(argv) {
   } catch (e) {
     return uso(e.message);
   }
-  if (hostDado !== undefined && (esHostComodin(hostDado) || /\s/.test(hostDado))) {
-    return uso(`--receptor-host «${hostDado}» no es válido: tiene que ser una dirección concreta (por ejemplo 127.0.0.1), no 0.0.0.0 ni ::: el enlace de cada misión la lleva.`);
+  let hostReceptor = '127.0.0.1';
+  if (hostDado !== undefined) {
+    const h = validarHostReceptor(hostDado);
+    if (!h.ok) return uso(`--receptor-host «${hostDado}» no es válido: ${h.motivo}`);
+    hostReceptor = h.host;
   }
   if (puertoDado !== undefined && !(/^\d{1,5}$/.test(puertoDado) && Number(puertoDado) <= 65535)) {
     return uso(`--receptor-puerto «${puertoDado}» no es válido: tiene que ser un puerto de 0 a 65535 (0 busca uno libre).`);
@@ -451,15 +465,18 @@ async function principal(argv) {
   // El receptor de resultados (v0.3): la clave es de esta sesión y se pierde con ella; el receptor se abre antes de sembrar
   // porque su dirección va en el enlace de cada misión, y se cierra al terminar la sesión pase lo que pase.
   const token = randomBytes(24).toString('base64url');
+  // Un resultado no puede ser anterior al inicio de la sesión que lo ofreció (S10).
+  const desde = new Date();
   const receptor = crearReceptor({
     token,
     origenes: [],
-    registrar: (resultado, oferta) => registrarResultado({ raiz, resultado, oferta, env: process.env }),
+    registrar: (resultado, oferta) => registrarResultado({ raiz, resultado, oferta: { ...oferta, desde }, env: process.env }),
     alRegistrar: (r) => { escribirSalida(`\n${formatearRegistro(r)}`); },
+    alError: (e) => alFallarElReceptor(e),
   });
   let direccion;
   try {
-    direccion = await receptor.iniciar({ host: hostDado ?? '127.0.0.1', puerto: puertoDado === undefined ? 0 : Number(puertoDado) });
+    direccion = await receptor.iniciar({ host: hostReceptor, puerto: puertoDado === undefined ? 0 : Number(puertoDado) });
   } catch (e) {
     process.stderr.write(`${e.message}\n`);
     return 1;
@@ -482,6 +499,13 @@ async function sesionEnCurso({ a, opciones, raiz, maxHoras, maxCrear, receptor, 
   let fase = 'sembrando';
   const control = new AbortController();
   alRomperSalida = () => control.abort();
+  let receptorRoto = false;
+  alFallarElReceptor = (e) => {
+    if (receptorRoto) return;
+    receptorRoto = true;
+    process.stderr.write(`CVDD: el receptor de resultados falló: ${e?.code ?? e?.message ?? e}. Se termina la sesión: se descartan los espacios de prueba.\n`);
+    control.abort();
+  };
   const abandono = new AbortController();
   let recibida = null;
   let abandonoPor = null;
@@ -528,7 +552,7 @@ async function sesionEnCurso({ a, opciones, raiz, maxHoras, maxCrear, receptor, 
       forzarSalida = true;
       process.stderr.write(`Se dejó de esperar (${abandonoPor}): ${descartaron(e.descartados)}, pero la creación de la misión ${e.sinConfirmar} estaba en curso y no se pudo confirmar: puede haber quedado un espacio de prueba sin descartar. Revisalo y borralo a mano en el entorno de pruebas.\n`);
     } else if (e instanceof SesionInterrumpida) {
-      process.stderr.write(`Interrumpido (${recibida ?? 'salida cerrada'}) antes de entregar los enlaces: ${descartaron(e.descartados)}.\n`);
+      process.stderr.write(`Interrumpido (${recibida ?? (receptorRoto ? 'falló el receptor' : 'salida cerrada')}) antes de entregar los enlaces: ${descartaron(e.descartados)}.\n`);
     } else process.stderr.write(`${e.message}\n`);
     return 1;
   }
@@ -536,7 +560,7 @@ async function sesionEnCurso({ a, opciones, raiz, maxHoras, maxCrear, receptor, 
   // Lo que se ofreció (build y huella de cada misión) y el origen del entorno: con eso el receptor acepta o no un resultado.
   const huellas = new Map(sesion.preparacion.misiones.map((m) => [m.id, m.huella]));
   receptor.habilitar(
-    sesion.enlaces.map((e) => ({ id: e.id, espacio: e.espacio, build: sesion.preparacion.build, huella: huellas.get(e.id) })),
+    sesion.enlaces.map((e) => ({ id: e.id, espacio: e.espacio, build: sesion.preparacion.build, huella: huellas.get(e.id), entorno: sesion.preparacion.entornoBuild })),
     { origenes: [sesion.preparacion.entorno, ...sesion.enlaces.map((e) => e.url)] },
   );
   const conClave = new Map(sesion.enlaces.map((e) => [e.id, enlaceConReceptor(e.url, { receptor: direccion.url, token, espacio: e.espacio })]));
@@ -563,6 +587,11 @@ async function sesionEnCurso({ a, opciones, raiz, maxHoras, maxCrear, receptor, 
   await receptor.cerrar();
   if (vencida) process.stdout.write(`Pasó el tiempo máximo de la sesión (${maxHoras} h): se descartan los espacios de prueba.\n`);
   const { descartados, errores } = await sesion.descartar();
+  if (receptorRoto) {
+    process.stderr.write(`El receptor de resultados falló: ${descartaron(descartados)}.\n`);
+    for (const e of errores) process.stderr.write(`${e}\n`);
+    return 1;
+  }
   // Si quien lee la salida se fue después de los enlaces, esta escritura es la que falla (EPIPE): se espera su resultado.
   const entregado = !salidaRota && (await escribirSalida(`${descartaron(descartados).replace(/^s/, 'S')}.\n`));
   if (!entregado) {

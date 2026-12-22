@@ -5,9 +5,12 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
-import { crearReceptor } from '../../scripts/lib/receptor.mjs';
+import net from 'node:net';
+import { crearReceptor, esHostComodin, validarHostReceptor } from '../../scripts/lib/receptor.mjs';
 import { registrarResultado } from '../../scripts/lib/registrar.mjs';
-import { copiarEjemplo, limpiar, listar, publicar, reemplazar, resultadoJ01 } from './helpers.mjs';
+import { cpSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { carpetaTemporal, copiarEjemplo, leer, limpiar, listar, publicar, reemplazar, resultadoJ01 } from './helpers.mjs';
 
 const TOKEN = 'clave-de-la-sesion-0123456789abcdef';
 const ORIGEN = 'http://127.0.0.1:5173';
@@ -18,7 +21,7 @@ afterEach(async () => {
 });
 
 // Un proyecto, una sesión con J-01 (espacio «esp-1») y el receptor andando en un puerto libre.
-async function montar({ maxBytes, habilitar = true } = {}) {
+async function montar({ maxBytes, habilitar = true, alError, oferta = {}, habilitadas } = {}) {
   const raiz = copiarEjemplo();
   const corridas = await publicar(raiz);
   const modelo = await resultadoJ01(raiz, { espacio: 'esp-1' });
@@ -27,12 +30,13 @@ async function montar({ maxBytes, habilitar = true } = {}) {
     token: TOKEN,
     origenes: [ORIGEN],
     ...(maxBytes ? { maxBytes } : {}),
-    registrar: (resultado, oferta) => registrarResultado({ raiz, resultado, oferta, env: { CVDD_CORRIDAS: corridas }, ahora: () => new Date('2026-04-03T12:00:00Z') }),
+    ...(alError ? { alError } : {}),
+    registrar: (resultado, deLaMision) => registrarResultado({ raiz, resultado, oferta: { ...deLaMision, ...oferta }, env: { CVDD_CORRIDAS: corridas }, ahora: () => new Date('2026-04-03T12:00:00Z') }),
     alRegistrar: (r) => registrados.push(r),
   });
   const { host, puerto, url } = await receptor.iniciar({ host: '127.0.0.1', puerto: 0 });
   cerrar.push(() => receptor.cerrar());
-  if (habilitar) receptor.habilitar([{ id: 'J-01', espacio: 'esp-1', build: 'build-1', huella: modelo.huella }]);
+  if (habilitar) receptor.habilitar(habilitadas?.(modelo) ?? [{ id: 'J-01', espacio: 'esp-1', build: 'build-1', huella: modelo.huella }]);
   return { raiz, modelo, receptor, host, puerto, url, registrados, nada: () => ['cvdd/aceptaciones', 'cvdd/feedback', 'cvdd/no-cumple'].flatMap((d) => listar(raiz, d)) };
 }
 
@@ -166,8 +170,32 @@ test('el cuerpo tiene un tamaño máximo: pasado, 413 y no se escribe nada (con 
     req.write('x'.repeat(3000));
     req.end('"}');
   });
-  assert.ok(trozos.status === 413 || trozos.status === 'cortado', JSON.stringify(trozos));
+  assert.equal(trozos.status, 413, JSON.stringify(trozos));
+  assert.deepEqual(JSON.parse(trozos.texto), { ok: false, error: 'el resultado pesa más de 4096 bytes.' });
   assert.deepEqual(m.nada(), []);
+});
+
+test('L24: un cuerpo chunked que sigue llegando después de pasar el máximo recibe igual el 413 (no un corte), y el receptor sigue atendiendo', async () => {
+  const m = await montar({ maxBytes: 4096 });
+  const respuesta = await new Promise((ok) => {
+    const req = request({ host: m.host, port: m.puerto, method: 'POST', path: '/resultado', headers: { host: `${m.host}:${m.puerto}`, authorization: `Bearer ${TOKEN}`, origin: ORIGEN, 'content-type': 'application/json', 'transfer-encoding': 'chunked' } }, (res) => {
+      let t = '';
+      res.on('data', (d) => { t += d; });
+      res.on('end', () => ok({ status: res.statusCode, texto: t }));
+      res.on('error', (e) => ok({ status: 'cortado', texto: e.code }));
+    });
+    req.on('error', (e) => ok({ status: 'cortado', texto: e.code }));
+    // El cliente sigue mandando mientras el receptor ya vio que se pasó: el 413 tiene que llegar antes de cerrar.
+    (async () => {
+      for (let n = 0; n < 12 && !req.destroyed; n++) {
+        req.write('x'.repeat(1500));
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      if (!req.destroyed) req.end('"}');
+    })();
+  });
+  assert.equal(respuesta.status, 413, JSON.stringify(respuesta));
+  assert.equal((await pedir(m, { cuerpo: m.modelo })).status, 201);
 });
 
 test('un cuerpo que no es JSON es 400, y uno que no cumple el esquema es 400 con el motivo', async () => {
@@ -247,4 +275,151 @@ test('iniciar con un host comodín (0.0.0.0, ::) se rechaza: el enlace necesita 
   for (const host of ['0.0.0.0', '::', '']) {
     await assert.rejects(receptor.iniciar({ host, puerto: 0 }), /el host del receptor tiene que ser una dirección concreta/);
   }
+});
+
+// ── D1 (S10): el host del receptor ───────────────────────────────────────────────────────────────────────
+// Escrituras que escuchan en todas las interfaces aunque no sean la cadena exacta «0.0.0.0» o «::».
+const COMODINES = ['0.0.0.0', '0', '0x0', '00.0.0.0', '0.0.0.0.', '0.1.2.3', '0.255.255.255', '::', '::0', '0:0:0:0:0:0:0:0', '0000::', '[::]', '[::0]', '::ffff:0.0.0.0', '::ffff:0:0', ' 0.0.0.0 ', ''];
+const NO_IP = ['evil.example', 'localhost.', 'localhost.evil.example', '127.0.0.1.', '0x7f.1', '127.1', 'fe80::1%lo', 'a b', '127.0.0.1 ; x', 'localhostx'];
+const CONCRETAS = [['127.0.0.1', '127.0.0.1'], ['127.5.5.5', '127.5.5.5'], ['10.1.2.3', '10.1.2.3'], ['localhost', 'localhost'], ['LOCALHOST', 'localhost'], ['::1', '::1'], ['[::1]', '::1'], ['0:0:0:0:0:0:0:1', '::1'], ['192.168.0.7', '192.168.0.7'], ['1.0.0.1', '1.0.0.1']];
+
+test('D1: validarHostReceptor rechaza toda escritura de una dirección no especificada (0.0.0.0/8 y ::) y los nombres que no son localhost', () => {
+  for (const host of COMODINES) {
+    const v = validarHostReceptor(host);
+    assert.equal(v.ok, false, JSON.stringify(host));
+    assert.equal(v.comodin, true, JSON.stringify(host));
+    assert.equal(esHostComodin(host), true, JSON.stringify(host));
+    assert.match(v.motivo, /^tiene que ser una dirección concreta \(por ejemplo 127\.0\.0\.1\), no 0\.0\.0\.0 \(ni 0\.0\.0\.0\/8\) ni ::: el enlace de cada misión la lleva\.$/);
+  }
+  for (const host of NO_IP) {
+    const v = validarHostReceptor(host);
+    assert.equal(v.ok, false, host);
+    assert.equal(v.comodin, false, host);
+    assert.equal(esHostComodin(host), false, host);
+    assert.equal(v.motivo, 'tiene que ser una dirección IP (por ejemplo 127.0.0.1 o ::1) o localhost: un nombre de host no se resuelve, porque el enlace de cada misión lleva la dirección tal cual.', host);
+  }
+  for (const [dado, esperado] of CONCRETAS) assert.deepEqual(validarHostReceptor(dado), { ok: true, host: esperado }, dado);
+});
+
+test('D1: iniciar rechaza esas escrituras antes de abrir nada', async () => {
+  for (const host of [...COMODINES, ...NO_IP]) {
+    const receptor = crearReceptor({ token: TOKEN, origenes: [ORIGEN], registrar: () => ({ ok: false }) });
+    await assert.rejects(receptor.iniciar({ host, puerto: 0 }), /^Error: el host del receptor tiene que ser una dirección (concreta|IP)/, JSON.stringify(host));
+  }
+});
+
+test('D1: si tras listen() la dirección real es la no especificada, se cierra y falla', async () => {
+  const original = net.Server.prototype.address;
+  let puerto = null;
+  net.Server.prototype.address = function address() {
+    const a = original.call(this);
+    if (a && typeof a === 'object') puerto = a.port;
+    return a && typeof a === 'object' ? { ...a, address: '::', family: 'IPv6' } : a;
+  };
+  try {
+    const receptor = crearReceptor({ token: TOKEN, origenes: [ORIGEN], registrar: () => ({ ok: false }) });
+    await assert.rejects(receptor.iniciar({ host: '127.0.0.1', puerto: 0 }), /^Error: el receptor quedó escuchando en todas las interfaces \(::\) en vez de en 127\.0\.0\.1: no se usa\.$/);
+  } finally {
+    net.Server.prototype.address = original;
+  }
+  assert.ok(puerto, 'llegó a escuchar');
+  await new Promise((ok) => { const c = net.connect(puerto, '127.0.0.1'); c.on('error', (e) => { assert.equal(e.code, 'ECONNREFUSED'); ok(); }); c.on('connect', () => { c.destroy(); assert.fail('el servidor siguió abierto'); }); });
+});
+
+test('D1: un host con otra escritura de la misma dirección (0:0:0:0:0:0:0:1) atiende por su forma canónica', async () => {
+  const receptor = crearReceptor({ token: TOKEN, origenes: [ORIGEN], registrar: () => ({ ok: false }) });
+  let r;
+  try { r = await receptor.iniciar({ host: '127.0.0.1', puerto: 0 }); } finally { cerrar.push(() => receptor.cerrar()); }
+  assert.equal(r.host, '127.0.0.1');
+  assert.match(r.url, /^http:\/\/127\.0\.0\.1:\d+$/);
+});
+
+// ── S10 (L24): el servidor conserva su manejador de error toda la sesión ──────────────────────────────────
+test('L24: un error del servidor después de abrir se avisa por alError y no tira el proceso', async () => {
+  const errores = [];
+  const m = await montar({ alError: (e) => errores.push(e) });
+  const fallo = Object.assign(new Error('se acabaron los descriptores'), { code: 'EMFILE' });
+  assert.doesNotThrow(() => m.receptor.servidor.emit('error', fallo));
+  assert.deepEqual(errores, [fallo]);
+  assert.ok(m.receptor.servidor.listenerCount('error') >= 1, 'sigue habiendo un manejador');
+  assert.doesNotThrow(() => m.receptor.servidor.emit('error', fallo));
+  assert.equal(errores.length, 2);
+  assert.equal((await pedir(m, { cuerpo: m.modelo })).status, 201, 'y sigue atendiendo');
+});
+
+test('L24: sin alError el error del servidor se escribe por stderr y tampoco tira el proceso', async () => {
+  const m = await montar();
+  const original = console.error;
+  const dicho = [];
+  console.error = (...x) => dicho.push(x.join(' '));
+  try {
+    assert.doesNotThrow(() => m.receptor.servidor.emit('error', Object.assign(new Error('boom'), { code: 'EMFILE' })));
+  } finally {
+    console.error = original;
+  }
+  assert.deepEqual(dicho, ['CVDD: el receptor de resultados falló: EMFILE.']);
+});
+
+// ── S10 D6: un rechazo a escribir es un 4xx con el motivo, nunca un 500 ───────────────────────────────────
+test('D6: si la carpeta de destino es un enlace a otro lugar, el receptor contesta 409 con el motivo y no escribe nada', async () => {
+  const m = await montar();
+  const fuera = carpetaTemporal();
+  symlinkSync(fuera, join(m.raiz, 'cvdd', 'aceptaciones'), 'dir');
+  const r = await pedir(m, { cuerpo: m.modelo });
+  assert.equal(r.status, 409, r.texto);
+  assert.deepEqual(r.json, { ok: false, error: 'cvdd/aceptaciones sale del proyecto (es un enlace a otra carpeta): no se escribe nada.' });
+  assert.deepEqual(listar(fuera, '.'), []);
+  assert.equal(m.registrados.length, 0);
+  // El resultado no quedó anotado como hecho: si se arregla la carpeta, se puede entregar otra vez.
+  rmSync(join(m.raiz, 'cvdd', 'aceptaciones'));
+  const otra = await pedir(m, { cuerpo: m.modelo });
+  assert.equal(otra.status, 201, otra.texto);
+});
+
+// ── S10: un resultado se registra una vez entre el receptor y `registrar` ─────────────────────────────────
+test('el resultado que el receptor registró no se registra otra vez con `registrar` (la copia descargada)', async () => {
+  const m = await montar();
+  assert.equal((await pedir(m, { cuerpo: m.modelo })).status, 201);
+  const corridas = await publicar(m.raiz);
+  const descargado = registrarResultado({ raiz: m.raiz, resultado: m.modelo, env: { CVDD_CORRIDAS: corridas }, ahora: () => new Date('2026-04-03T12:00:00Z') });
+  assert.equal(descargado.ok, false);
+  assert.equal(descargado.codigo, 'duplicado');
+  assert.deepEqual(m.nada(), ['2026-04-02-J-01.json']);
+});
+
+test('y al revés: lo que `registrar` ya escribió, si llega después al receptor, es 409 y no hay un segundo archivo', async () => {
+  const m = await montar();
+  const corridas = await publicar(m.raiz);
+  const antes = registrarResultado({ raiz: m.raiz, resultado: m.modelo, env: { CVDD_CORRIDAS: corridas }, ahora: () => new Date('2026-04-03T12:00:00Z') });
+  assert.equal(antes.ok, true, antes.motivo);
+  const r = await pedir(m, { cuerpo: m.modelo });
+  assert.equal(r.status, 409);
+  assert.deepEqual(r.json, { ok: false, error: 'ese resultado ya se registró en cvdd/aceptaciones/2026-04-02-J-01.json: no se registra otra vez.' });
+  assert.deepEqual(m.nada(), ['2026-04-02-J-01.json']);
+  assert.equal(m.registrados.length, 0);
+});
+
+// ── S10: lo que ofrece la sesión incluye el entorno del build ─────────────────────────────────────────────
+test('el entorno que ofrece la sesión (el del build) viaja a registrarResultado: otro entorno es 422', async () => {
+  const m = await montar({ habilitadas: (modelo) => [{ id: 'J-01', espacio: 'esp-1', build: 'build-1', huella: modelo.huella, entorno: 'qa' }] });
+  const r = await pedir(m, { cuerpo: m.modelo });
+  assert.equal(r.status, 422, r.texto);
+  assert.deepEqual(r.json, { ok: false, error: 'el resultado es del entorno «staging», pero la misión que se ofreció es del entorno «qa»: no se registra.' });
+  assert.deepEqual(m.nada(), []);
+});
+
+test('el entorno del resultado tiene que ser uno donde se permite validacion: «production» es 422', async () => {
+  const m = await montar();
+  const r = await pedir(m, { cuerpo: { ...m.modelo, entorno: 'production' } });
+  assert.equal(r.status, 422, r.texto);
+  assert.match(r.json.error, /^el entorno del resultado \(«production»\) parece de producción/);
+  assert.deepEqual(m.nada(), []);
+});
+
+test('un resultado anterior al inicio de la sesión es 422 (la sesión lo dice en `desde`)', async () => {
+  const m = await montar({ oferta: { desde: new Date('2026-04-02T18:21:00Z') } });
+  const r = await pedir(m, { cuerpo: m.modelo });
+  assert.equal(r.status, 422, r.texto);
+  assert.equal(r.json.error, 'el resultado es del 2026-04-02T15:20:00-03:00, anterior al inicio de la sesión (2026-04-02T18:21:00.000Z): no se registra.');
+  assert.deepEqual(m.nada(), []);
 });
