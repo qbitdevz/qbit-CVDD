@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pedidos · Distribuidora Norte</title>
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <main>
+    <h1>Pedidos · Distribuidora Norte</h1>
+    <p id="vendedor">Cargando…</p>
+
+    <button type="button" data-cvdd-id="btn-nuevo-pedido">Nuevo pedido</button>
+
+    <section id="formulario" hidden>
+      <h2>Nuevo pedido</h2>
+      <label>Comprador
+        <select data-cvdd-id="sel-comprador"></select>
+      </label>
+      <p id="credito"></p>
+      <label>Producto
+        <select data-cvdd-id="sel-producto"></select>
+      </label>
+      <p id="resumen"></p>
+      <button type="button" data-cvdd-id="btn-enviar-pedido" disabled>Enviar pedido</button>
+    </section>
+
+    <section>
+      <h2>Estado del pedido</h2>
+      <p data-cvdd-id="estado-pedido">Todavía no enviaste ningún pedido.</p>
+    </section>
+
+    <section>
+      <h2>Pedidos en el depósito</h2>
+      <ul data-cvdd-id="lista-deposito"></ul>
+    </section>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

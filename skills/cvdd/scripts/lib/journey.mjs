@@ -1,0 +1,232 @@
+// Loads and validates cvdd/cvdd.yaml and cvdd/journeys/<rol>/*.yaml
+// (docs/cvdd.md §4.1, §5.1, §5.2, §5.3). Every function returns problems instead of
+// throwing so `lint` can report them all at once.
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { parseYaml, YamlError } from './yaml.mjs';
+
+export const EVENTOS = ['click', 'cambio', 'visible'];
+export const MODOS = ['test', 'mision', 'ayuda'];
+export const ORIGENES = ['ejemplo-aprobado', 'propuesto-por-agente'];
+export const RE_SELLO = /^sha256:[0-9a-f]{12}$/;
+const RE_ID_JOURNEY = /^J-\d{2,}$/;
+const RE_REQ = /^(?:[A-Z]{2,}-)?REQ-\d+$/;
+const RE_RN = /^(?:[A-Z]{2,}-)?RN-\d+$/;
+
+const esTexto = (v) => typeof v === 'string' && v.trim() !== '';
+const esMapa = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const esNumero = (v) => typeof v === 'number' && Number.isFinite(v);
+
+function leerYaml(abs) {
+  let texto;
+  try {
+    texto = readFileSync(abs, 'utf8');
+  } catch {
+    return { problema: { codigo: 'archivo', mensaje: 'no se pudo leer el archivo' } };
+  }
+  try {
+    return { texto, data: parseYaml(texto) };
+  } catch (e) {
+    if (e instanceof YamlError) return { texto, problema: { codigo: 'yaml', mensaje: `YAML inválido, ${e.message}` } };
+    throw e;
+  }
+}
+
+export const RUTA_CONFIG = 'cvdd/cvdd.yaml';
+
+// Same-origin path (docs/cvdd.md §5.1): one leading «/», never «//» or «/\», no backslash and no control
+// character (the URL parser drops tabs and newlines, so «/<tab>/host» would read as «//host»).
+export function esRutaDelSitio(ruta) {
+  return typeof ruta === 'string' && ruta.startsWith('/') && !/^\/[\\/]/.test(ruta) && !/[\\\u0000-\u001f\u007f]/.test(ruta);
+}
+
+export function cargarConfig(raiz) {
+  const abs = join(raiz, RUTA_CONFIG);
+  const problemas = [];
+  const p = (codigo, mensaje) => problemas.push({ archivo: RUTA_CONFIG, codigo, mensaje });
+  if (!existsSync(abs)) {
+    p('config', 'no existe el archivo (configuración del proyecto: contrato y roles).');
+    return { config: null, problemas };
+  }
+  const { data, problema } = leerYaml(abs);
+  if (problema) {
+    p(problema.codigo, problema.mensaje);
+    return { config: null, problemas };
+  }
+  if (!esMapa(data)) {
+    p('config', 'cvdd.yaml tiene que ser un mapa de claves');
+    return { config: null, problemas };
+  }
+  if (data.cvdd !== 1) p('config', 'falta «cvdd: 1» en cvdd.yaml');
+  if (!esTexto(data.contrato)) p('config', 'falta el campo «contrato» (ruta al contrato BCDD) en cvdd.yaml');
+  if (!Array.isArray(data.roles) || data.roles.length === 0 || !data.roles.every(esTexto)) {
+    p('config', 'el campo «roles» de cvdd.yaml tiene que ser una lista de nombres');
+  }
+  const sinMision = {};
+  if (data.sin_mision !== undefined && data.sin_mision !== null) {
+    if (!esMapa(data.sin_mision)) {
+      p('config', 'el campo «sin_mision» de cvdd.yaml tiene que ser un mapa «RN-NN: motivo»');
+    } else {
+      for (const [rn, motivo] of Object.entries(data.sin_mision)) {
+        if (!RE_RN.test(rn)) p('config', `sin_mision: «${rn}» no es un ID de regla`);
+        else if (!esTexto(motivo)) p('config', `sin_mision: falta el motivo de ${rn}`);
+        else sinMision[rn] = motivo;
+      }
+    }
+  }
+  // `codigo`: carpeta o lista de carpetas (relativas al proyecto) donde se buscan los data-cvdd-id.
+  // Sin `codigo` se busca en todo el proyecto (menos cvdd/, bcdd/ y node_modules/).
+  let codigo = ['.'];
+  if (data.codigo !== undefined && data.codigo !== null) {
+    const lista = Array.isArray(data.codigo) ? data.codigo : [data.codigo];
+    const valida = (c) => esTexto(c) && !isAbsolute(c) && !c.split(/[\\/]/).includes('..');
+    if (lista.length === 0 || !lista.every(valida)) {
+      p('config', 'el campo «codigo» de cvdd.yaml tiene que ser una carpeta (o lista de carpetas) relativa al proyecto');
+    } else codigo = lista.map((c) => c.trim());
+  }
+  const config = {
+    ...data,
+    roles: Array.isArray(data.roles) ? data.roles.filter(esTexto) : [],
+    sin_mision: sinMision,
+    codigo,
+  };
+  return { config, problemas };
+}
+
+// Validates the shape of one parsed journey. Returns { journey, problemas } where `journey`
+// has the defaults applied (ruta "/", modos = all three).
+export function validarJourney(data, roles) {
+  const problemas = [];
+  const p = (codigo, mensaje) => problemas.push({ codigo, mensaje });
+  if (!esMapa(data)) {
+    p('forma', 'el journey tiene que ser un mapa de claves');
+    return { journey: null, problemas };
+  }
+  if (data.cvdd !== 1) p('forma', 'falta «cvdd: 1»');
+  if (data.id === undefined || data.id === null) p('forma', 'falta el campo «id»');
+  else if (typeof data.id !== 'string' || !RE_ID_JOURNEY.test(data.id)) p('id', `id «${data.id}» inválido (formato J-NN)`);
+  if (!esTexto(data.titulo)) p('forma', 'falta el campo «titulo»');
+  if (!esTexto(data.espera)) p('forma', 'falta el campo «espera»');
+  if (!esTexto(data.rol)) p('forma', 'falta el campo «rol»');
+  else if (roles.length && !roles.includes(data.rol)) {
+    p('rol', `el rol «${data.rol}» no está en cvdd.yaml (${roles.join(', ')})`);
+  }
+
+  const c = data.contrato;
+  let rns = [];
+  if (!esMapa(c)) p('forma', 'falta el campo «contrato» con version, req y rn');
+  else {
+    if (!esNumero(c.version)) p('forma', 'falta «contrato.version» (número)');
+    if (!esTexto(c.req) || !RE_REQ.test(c.req)) p('forma', 'falta «contrato.req» (por ejemplo REQ-03)');
+    if (!Array.isArray(c.rn) || c.rn.length === 0 || !c.rn.every(esTexto)) {
+      p('forma', 'falta «contrato.rn» (lista de reglas, por ejemplo [RN-02])');
+    } else rns = c.rn;
+  }
+
+  if (!esMapa(data.sello)) p('forma', 'falta el campo «sello»');
+  else {
+    for (const rn of rns) {
+      const s = data.sello[rn];
+      if (!esMapa(s) || !esTexto(s.regla)) p('forma', `falta el sello de ${rn} (sello.${rn}.regla)`);
+      else if (!RE_SELLO.test(s.regla)) p('forma', `el sello de ${rn} no tiene el formato sha256:<12 hex>`);
+      if (esMapa(s) && s.ejemplo !== undefined && !(typeof s.ejemplo === 'string' && RE_SELLO.test(s.ejemplo))) {
+        p('forma', `el sello del ejemplo de ${rn} no tiene el formato sha256:<12 hex>`);
+      }
+    }
+  }
+
+  if (!esMapa(data.datos)) p('forma', 'falta el campo «datos»');
+  if (data.datos_origen === undefined) p('forma', 'falta el campo «datos_origen»');
+  else if (!ORIGENES.includes(data.datos_origen)) {
+    p('forma', `datos_origen «${data.datos_origen}» inválido (${ORIGENES.join(' o ')})`);
+  }
+
+  if (data.ruta !== undefined) {
+    if (!(typeof data.ruta === 'string' && data.ruta.startsWith('/'))) {
+      p('forma', `ruta «${data.ruta}» inválida (tiene que empezar con /)`);
+    } else if (!esRutaDelSitio(data.ruta)) {
+      // «//host/» y «/\host/» los lee el navegador como otro sitio: la ruta no puede sacar al journey del entorno.
+      p('forma', `ruta «${data.ruta}» inválida (tiene que ser una ruta de este sitio: una sola / al principio, sin \\ ni caracteres de control)`);
+    }
+  }
+
+  if (!Array.isArray(data.pasos) || data.pasos.length === 0) p('forma', 'falta el campo «pasos» (lista de pasos)');
+  else {
+    data.pasos.forEach((paso, i) => {
+      const n = i + 1;
+      if (!esMapa(paso)) return p('forma', `paso ${n}: tiene que ser un mapa con ancla, dice y evento`);
+      if (!esTexto(paso.ancla)) p('forma', `paso ${n}: falta «ancla»`);
+      if (!esTexto(paso.dice)) p('forma', `paso ${n}: falta «dice»`);
+      if (!EVENTOS.includes(paso.evento)) {
+        p('forma', `paso ${n}: evento «${paso.evento ?? ''}» inválido (${EVENTOS.join(', ')})`);
+      } else if (paso.evento === 'cambio' && !(esTexto(paso.valor) || esNumero(paso.valor))) {
+        p('forma', `paso ${n}: falta «valor» (obligatorio con evento cambio)`);
+      }
+    });
+  }
+
+  if (!Array.isArray(data.comprobacion) || data.comprobacion.length === 0) {
+    p('falta-comprobacion', 'falta «comprobacion» (cómo se verifica el resultado en pantalla)');
+  } else {
+    data.comprobacion.forEach((item, i) => {
+      const n = i + 1;
+      if (!esMapa(item) || !esTexto(item.ancla)) return p('forma', `comprobacion ${n}: falta «ancla»`);
+      if (typeof item.contiene !== 'string' && typeof item.no_contiene !== 'string') {
+        p('forma', `comprobacion ${n}: falta «contiene» o «no_contiene»`);
+      }
+    });
+  }
+
+  if (data.limites !== undefined && data.limites !== null) {
+    if (!esMapa(data.limites)) p('forma', 'limites tiene que ser un mapa (tiempo_maximo_s, errores_tolerados)');
+    else {
+      for (const k of ['tiempo_maximo_s', 'errores_tolerados']) {
+        if (data.limites[k] !== undefined && !esNumero(data.limites[k])) p('forma', `limites.${k} tiene que ser un número`);
+      }
+    }
+  }
+
+  if (data.modos !== undefined) {
+    if (!Array.isArray(data.modos) || data.modos.length === 0) p('forma', `modos tiene que ser una lista (${MODOS.join(', ')})`);
+    else {
+      for (const m of data.modos) {
+        if (!MODOS.includes(m)) p('forma', `modos: «${m}» inválido (${MODOS.join(', ')})`);
+      }
+    }
+  }
+
+  const journey = { ...data, ruta: data.ruta ?? '/', modos: Array.isArray(data.modos) ? data.modos : [...MODOS] };
+  return { journey, problemas };
+}
+
+// Reads cvdd/journeys/<rol>/*.yaml. Each entry: { archivo, abs, texto, journey, problemas }.
+export function cargarJourneys(raiz, config) {
+  const base = join(raiz, 'cvdd', 'journeys');
+  const entradas = [];
+  if (!existsSync(base)) return entradas;
+  const archivos = [];
+  for (const rol of readdirSync(base).sort()) {
+    const dir = join(base, rol);
+    if (!statSync(dir).isDirectory()) continue;
+    for (const f of readdirSync(dir).sort()) {
+      if (f.endsWith('.yaml')) archivos.push({ rel: `cvdd/journeys/${rol}/${f}`, abs: join(dir, f) });
+    }
+  }
+  const roles = config?.roles ?? [];
+  const idsVistos = new Map();
+  for (const { rel, abs } of archivos) {
+    const { texto, data, problema } = leerYaml(abs);
+    if (problema) {
+      entradas.push({ archivo: rel, abs, texto, journey: null, problemas: [problema] });
+      continue;
+    }
+    const { journey, problemas } = validarJourney(data, roles);
+    if (journey && typeof journey.id === 'string' && RE_ID_JOURNEY.test(journey.id)) {
+      if (idsVistos.has(journey.id)) {
+        problemas.push({ codigo: 'id', mensaje: `el id ${journey.id} está repetido (también en ${idsVistos.get(journey.id)})` });
+      } else idsVistos.set(journey.id, rel);
+    }
+    entradas.push({ archivo: rel, abs, texto, journey, problemas });
+  }
+  return entradas;
+}

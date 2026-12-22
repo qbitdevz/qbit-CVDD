@@ -133,12 +133,25 @@ cvdd: 1
 contrato: bcdd/contrato.md        # ruta al contrato BCDD que rige
 roles: [vendedor, encargado, administracion]
 idioma: es
+codigo: app                         # dónde buscar los data-cvdd-id (por defecto, todo el proyecto)
+sin_mision:                         # RN acordadas que no llevan journey, con su motivo
+  RN-01: "El límite lo fija Administración y J-01 lo usa como dato."
 entorno_mision: https://staging.example.com
 siembra: scripts/cvdd-siembra.mjs   # adaptador del proyecto (sección 7.2)
+produccion: https://app.example.com # URL(s) de producción: la siembra se niega a correr ahí (7.2)
 telemetria:
   proveedor: posthog               # o "ninguno"
   consentimiento: requerido
 ```
+
+- `codigo` es una carpeta, o una lista de carpetas, relativas a la raíz del proyecto. El lint busca ahí
+  los `data-cvdd-id` (sección 11.3). Sin `codigo` busca en todo el proyecto, menos `cvdd/`, `bcdd/` y
+  `node_modules/`. Si una carpeta indicada no existe, el lint falla: no puede comprobar las anclas.
+- `sin_mision` es un mapa `RN-NN: motivo`. Cada entrada declara que esa regla no lleva journey y por qué
+  (una regla que solo se ve en un proceso nocturno, o un dato que fija otro rol). Es el "motivo" que
+  pide la sección 11.3, y es el bloque que lee `scripts/cobertura.mjs` de BCDD. Un motivo vacío no vale.
+- `produccion` es una URL o una lista de URLs de producción. También se puede pasar con la variable
+  `CVDD_URL_PRODUCCION` (separadas por coma o espacio). Ver la sección 7.2.
 
 ## 5. Formato de journey
 
@@ -154,6 +167,7 @@ Un journey es un recorrido de un rol que comprueba una o más reglas de un requi
 | `contrato.version` | Sí | Versión del contrato con la que se escribió el journey. |
 | `contrato.req` | Sí | El REQ que este journey comprueba. |
 | `contrato.rn` | Sí | Lista de RN que el journey hace actuar. |
+| `ruta` | No | Ruta donde empieza el recorrido, relativa al sitio (por ejemplo `/pedidos`). Es una ruta de este sitio, nunca una dirección: empieza con una sola `/` (no `//` ni `/\`), sin `\` ni caracteres de control; por defecto, `/`. `cvdd lint` y el runner la rechazan si no. |
 | `sello` | Sí | Hash normalizado del texto de cada RN citada (y de su Ejemplo, si se usa). Ver sección 6. |
 | `datos` | Sí | Los datos de prueba que se siembran antes de empezar. |
 | `datos_origen` | Sí | `ejemplo-aprobado` si salen de la columna Ejemplo aprobada, o `propuesto-por-agente`. |
@@ -176,6 +190,16 @@ pasos:
   elemento ni una ruta del DOM.
 - `dice` es el texto que ve la persona. Máximo dos frases y 25 palabras, sin jerga (sección 9).
 - `evento` es lo que tiene que pasar para avanzar: `click`, `cambio` o `visible`.
+- `valor` es obligatorio en los pasos con `evento: cambio`: lo que la persona elige o escribe en esa
+  ancla (por ejemplo, la opción de una lista). En modo `test` Playwright lo aplica tal cual; en los
+  demás modos se muestra como ayuda. En los otros eventos no se usa.
+
+```yaml
+  - ancla: sel-comprador
+    dice: "Elegí Almacén Sur. Le quedan $50.000 de crédito."
+    evento: cambio
+    valor: "Almacén Sur"
+```
 
 ### 5.3 Comprobación
 
@@ -258,6 +282,33 @@ Para no ensuciar staging, cada misión usa un **tenant efímero**:
 El adaptador es propio de cada proyecto porque depende de su stack. CVDD solo define su interfaz:
 `crear(journey) → { acceso, id }` y `descartar(id)`. El adaptador nunca puede ejecutarse contra
 producción: si la URL del entorno es la de producción, falla antes de crear nada.
+
+En la v0.1 la guarda funciona así:
+
+- Las URLs de producción salen de `produccion` en `cvdd.yaml` y de `CVDD_URL_PRODUCCION`.
+- Se comparan por nombre de host: otro esquema, puerto, mayúsculas o cualquier cantidad de puntos finales
+  (`pedidos.example.com..`) siguen siendo producción. Una IPv6 mapeada a IPv4 (`[::ffff:127.0.0.1]`,
+  `[::ffff:7f00:1]`) se lee como su IPv4: con `http://127.0.0.1:P` declarado es producción, y sin
+  declaración vale como entorno local, igual que `127.0.0.1`.
+- Falla cerrada: si no hay ninguna URL de producción declarada, solo se permite un entorno local
+  (`localhost`, `127.0.0.0/8`, `::1`).
+- El runner envuelve todo adaptador y comprueba antes de `crear` y antes de `descartar`; el adaptador
+  del proyecto puede comprobar además por su cuenta.
+- El runner también comprueba sin adaptador, antes de abrir el navegador: un journey hace clics y envía
+  formularios, así que nunca corre contra producción.
+- Las URLs se leen como las lee el navegador: «https:/host» es «https://host».
+- Una declaración de producción que no es una URL o un nombre de host válido («yes», «prod», «garbage»,
+  una lista separada por «;») es un error, no una lista vacía. Los nombres con guion bajo
+  (`pedidos_api.example.com`) valen. Un host de una sola palabra (`http://app-prod:3000`,
+  `https://intranet`) vale como producción solo si se escribe como URL completa con `http://` o
+  `https://`; sin esquema, una palabra suelta es un error.
+- Antes de abrir el navegador el runner comprueba también el `acceso` que devuelve el adaptador (y
+  descarta el espacio igual si es de producción), y la URL final que se abre: tiene que ser del mismo
+  origen que el `acceso` (o del entorno, sin adaptador). Una `ruta` con `//host/` o `/\host/` no sale
+  del entorno: `cvdd lint` la rechaza y el runner la reduce a una ruta de este sitio.
+- Si la regla falla y además falla el descarte del espacio, sale el error de la regla y el del descarte
+  se avisa; si la regla pasó, el error del descarte se lanza.
+- El runner busca el adaptador en `CVDD_SIEMBRA` y, si no está, en `siembra` de `cvdd.yaml`.
 
 ### 7.3 Activación en el build
 
@@ -387,7 +438,8 @@ instalador de un comando.
 
 Solo las RN en estado *Acordada* o *Vigente*, asociadas a un REQ con pantalla. Las *A confirmar* y
 *Descartada* nunca llevan misión, igual que BCDD prohíbe construirlas. Una RN puede declarar
-"sin misión" con un motivo (por ejemplo, una regla que solo se ve en un proceso nocturno).
+"sin misión" con un motivo (por ejemplo, una regla que solo se ve en un proceso nocturno) en el bloque
+`sin_mision` de `cvdd.yaml` (sección 4.1).
 
 ### 11.3 Lint
 
@@ -398,10 +450,29 @@ Solo las RN en estado *Acordada* o *Vigente*, asociadas a un REQ con pantalla. L
 - un `ancla` no aparece como `data-cvdd-id` en el código;
 - un texto supera el largo o usa jerga;
 - falta `comprobacion`;
-- el sello no coincide (journey vencido).
+- el sello no coincide (journey vencido);
+- `datos_origen` es `ejemplo-aprobado` pero el Ejemplo de una RN citada termina en «(a confirmar)» (no lo
+  aprobó el cliente) o ninguna RN citada tiene Ejemplo.
 
-Advierte, sin fallar, cuando una RN acordada con pantalla no tiene journey ni motivo, o cuando los datos
-son `propuesto-por-agente`.
+Advierte, sin fallar, cuando una RN acordada con pantalla no tiene journey ni motivo, cuando los datos
+son `propuesto-por-agente`, o cuando el contrato está en `borrador` («no ofrecer misiones al cliente
+todavía», Anexo A.1).
+
+Detalles de v0.1:
+
+- **Uso.** `cvdd lint [carpeta]` y `cvdd sellar J-NN [carpeta]`; sin carpeta, la actual. Códigos de
+  salida: 0 sin errores (aunque haya advertencias), 1 con errores, 2 uso incorrecto.
+- **Largo y jerga** (sección 9) se revisan en `titulo`, `dice` y `espera`. Una frase termina en `.`, `!`,
+  `?` o `…` seguido de espacio o del final: el punto de «$50.000» no corta. «estado» no se revisa porque
+  su sentido técnico no se puede detectar.
+- **Anclas.** Se buscan en la carpeta `codigo` de `cvdd.yaml` (sección 4.1) como `data-cvdd-id="x"`,
+  con comillas simples, `data-cvdd-id={"x"}` (JSX) o `'data-cvdd-id': 'x'`. Una clase CSS o un `id` no
+  cuentan. Los ID armados en tiempo de ejecución no se detectan.
+- **Con pantalla** significa que la RN figura en la columna *Reglas* de un REQ *Acordado*, *Vigente* o
+  *Entregado*.
+- **Sello.** El journey vence si cambió el sello de la regla, o el del ejemplo cuando el journey guarda
+  `ejemplo`. `cvdd sellar J-NN` solo reescribe esos valores `sha256:` dentro de `sello:`; si no hay
+  cambios, no toca el archivo.
 
 **[BCDD 0.5]** La cobertura vista desde el contrato la da `scripts/cobertura.mjs` de BCDD, de solo
 lectura. `cvdd lint` da la vista desde los journeys. Los dos tienen que coincidir.
@@ -490,9 +561,11 @@ pasos:
   - ancla: sel-comprador
     dice: "Elegí Almacén Sur. Le quedan $50.000 de crédito."
     evento: cambio
+    valor: "Almacén Sur"
   - ancla: sel-producto
     dice: "Agregá 5 bolsas de Harina 000. El pedido llega a $80.000."
     evento: cambio
+    valor: "Harina 000 x 25 kg"
   - ancla: btn-enviar-pedido
     dice: "Enviá el pedido. Fijate qué pasa cuando supera el crédito del comprador."
     evento: click

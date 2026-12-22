@@ -1,0 +1,40 @@
+cvdd: 1
+id: J-01
+titulo: "Un pedido que supera el crédito espera al encargado"
+rol: vendedor
+contrato:
+  version: 2
+  req: REQ-03
+  rn: [RN-02]
+sello:
+  RN-02: { regla: "sha256:0d21927f8dce" }
+datos_origen: propuesto-por-agente   # el contrato v2 todavía no tiene columna Ejemplo
+datos:
+  vendedor: "Lucas Ferreyra"
+  comprador: { nombre: "Almacén Sur", credito_disponible: 50000 }
+  producto: { nombre: "Harina 000 x 25 kg", stock: 200, precio: 16000 }
+  cantidad: 5                         # 5 × $16.000 = $80.000, supera los $50.000
+pasos:
+  - ancla: btn-nuevo-pedido
+    dice: "Tocá «Nuevo pedido» para empezar."
+    evento: click
+  - ancla: sel-comprador
+    dice: "Elegí Almacén Sur. Le quedan $50.000 de crédito."
+    evento: cambio
+    valor: "Almacén Sur"
+  - ancla: sel-producto
+    dice: "Agregá 5 bolsas de Harina 000. El pedido llega a $80.000."
+    evento: cambio
+    valor: "Harina 000 x 25 kg"
+  - ancla: btn-enviar-pedido
+    dice: "Enviá el pedido. Fijate qué pasa cuando supera el crédito del comprador."
+    evento: click
+espera: "El pedido queda esperando la aprobación del encargado y no llega al depósito."
+comprobacion:
+  - ancla: estado-pedido
+    contiene: "Esperando aprobación"
+  - ancla: lista-deposito
+    no_contiene: "Almacén Sur"
+limites:
+  tiempo_maximo_s: 90
+  errores_tolerados: 1
