@@ -9,19 +9,22 @@
 //   · `cvdd/reglas.md` (modo propia, `## Cambios`): una línea por cambio que empieza con su fecha (`- 2026-12-10 · alta de RN-01 …`,
 //     también en tabla, con un `vN` antes de la fecha si lo lleva). Es lo que pide §4.2: «cada cambio deja una línea».
 // Lo que no se entiende se avisa (`avisos`) y se salta: nunca lanza ni corta un build.
-// → { entradas, avisos }. Cada entrada: { orden, version, fecha, titulo, redaccion, items: [{ etiqueta, texto, citas, redaccion }] },
-// la más nueva primero. `orden` es lo que se compara para saber qué es más nuevo: la versión (BCDD) o la fecha AAAAMMDD (reglas.md).
+// → { entradas, avisos }. Cada entrada: { orden, version, fecha, titulo, redaccion, items: [{ etiqueta, texto, citas, redaccion, linea }] },
+// la más nueva primero. `linea` es el número de línea del archivo (desde 1; una línea continuada con sangría cuenta desde donde empieza):
+// es lo único de una línea que puede nombrar un aviso del build. El `texto` de las líneas es para leer los Cambios, nunca para el bundle. `orden` es lo que se compara para saber qué es más nuevo: la versión (BCDD) o la fecha AAAAMMDD (reglas.md).
 import { norm } from './contrato.mjs';
 
 export const RE_ID = /(?<![A-Za-z0-9-])(?:[A-Z]{2,5}-)?(?:RN|REQ)-\d+(?![A-Za-z0-9])/g;
 const RE_REDACCION = /\(\s*redacci[oó]n\s*\)/i;
 const TITULOS = ['cambios', 'changes'];
 
+// Los bloques de código y los comentarios se vacían pero dejan sus saltos de línea: el número de línea de lo que sigue es el del archivo.
+const sinSaltos = (bloque) => bloque.replace(/[^\n]/g, '');
 const lineasLimpias = (texto) => String(texto)
   .replace(/^﻿/, '')
   .normalize('NFC')
-  .replace(/```[\s\S]*?```/g, '')
-  .replace(/<!--[\s\S]*?-->/g, '')
+  .replace(/```[\s\S]*?```/g, sinSaltos)
+  .replace(/<!--[\s\S]*?-->/g, sinSaltos)
   // Todo lo que un editor o un navegador lee como fin de línea (también U+2028, U+2029 y U+0085): lo que sigue es otra línea, con su
   // propia etiqueta, y no puede colarse en la anterior.
   .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/);
@@ -30,7 +33,7 @@ const nivel = (l) => /^(#{1,6})\s+\S/.exec(l)?.[1].length ?? 0;
 const tituloDe = (l) => l.replace(/^#+\s+/, '').replace(/\s+#+\s*$/, '').trim();
 const corto = (t) => (t.length > 60 ? `${t.slice(0, 60)}…` : t);
 
-// Las líneas de la sección «Cambios» (sin el encabezado). null si no está. En un contrato BCDD también vale «## 5. …» aunque
+// Las líneas de la sección «Cambios» (sin el encabezado) y el número de línea (desde 1) de la primera. null si no está. En un contrato BCDD también vale «## 5. …» aunque
 // el título esté en otro idioma: BCDD fija la numeración de las secciones.
 function seccion(lineas, modo) {
   const en = lineas.findIndex((l) => {
@@ -46,7 +49,7 @@ function seccion(lineas, modo) {
     if (nivel(lineas[i]) && nivel(lineas[i]) <= tope) break;
     cuerpo.push(lineas[i]);
   }
-  return cuerpo;
+  return { cuerpo, desde: en + 2 };
 }
 
 const citasDe = (texto) => [...new Set(texto.match(RE_ID) ?? [])];
@@ -60,19 +63,20 @@ function partirEtiqueta(crudo) {
   return { etiqueta: null, texto: crudo };
 }
 
-function item(crudo) {
+function item(crudo, linea) {
   const { etiqueta, texto } = partirEtiqueta(crudo.trim());
-  return { etiqueta, texto, citas: citasDe(texto), redaccion: RE_REDACCION.test(crudo) };
+  return { etiqueta, texto, citas: citasDe(texto), redaccion: RE_REDACCION.test(crudo), linea };
 }
 
 const RE_VERSION = /^v(\d+)\b\s*(?:[—–-]+\s*)?(\d{4}-\d{2}-\d{2})?\s*(?:[—–-]+\s*)?(.*)$/i;
 
-function entradasBcdd(cuerpo, avisos) {
+function entradasBcdd({ cuerpo, desde }, avisos) {
   const entradas = [];
   let actual = null; // la entrada que se está leyendo; null mientras no hubo ninguna; 'ignorar' tras una que no se entendió
   let ultimo = null; // el último item, por si la línea siguiente lo continúa
   let fuera = null;
-  for (const linea of cuerpo) {
+  for (const [i, linea] of cuerpo.entries()) {
+    const numero = desde + i;
     if (nivel(linea) === 3) {
       const titulo = tituloDe(linea);
       const m = RE_VERSION.exec(titulo);
@@ -95,16 +99,16 @@ function entradasBcdd(cuerpo, avisos) {
     }
     const lista = /^\s{0,1}[-*+]\s+(.*)$/.exec(linea);
     if (lista) {
-      ultimo = { crudo: lista[1], entrada: actual };
-      actual.items.push(item(lista[1]));
+      ultimo = { crudo: lista[1], entrada: actual, numero };
+      actual.items.push(item(lista[1], numero));
       ultimo.indice = actual.items.length - 1;
     } else if (ultimo && /^\s+\S/.test(linea)) {
       // Continuación sangrada de la línea anterior.
       ultimo.crudo = `${ultimo.crudo} ${linea.trim()}`;
-      ultimo.entrada.items[ultimo.indice] = item(ultimo.crudo);
+      ultimo.entrada.items[ultimo.indice] = item(ultimo.crudo, ultimo.numero);
     } else {
-      actual.items.push(item(linea));
-      ultimo = { crudo: linea.trim(), entrada: actual, indice: actual.items.length - 1 };
+      actual.items.push(item(linea, numero));
+      ultimo = { crudo: linea.trim(), entrada: actual, indice: actual.items.length - 1, numero };
     }
   }
   if (fuera) avisos.push(`Cambios: hay texto fuera de una entrada «### vN» (empieza con «${corto(fuera)}»): no se usa para las novedades.`);
@@ -115,7 +119,7 @@ const RE_LINEA_PROPIA = /^(?:v(\d+)\s*[·—–:|-]*\s*)?(\d{4})-(\d{2})-(\d{2})
 const esSeparador = (cs) => cs.length > 0 && cs.every((c) => /^:?-{2,}:?$/.test(c));
 const celdas = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 
-function entradasPropia(cuerpo, avisos) {
+function entradasPropia({ cuerpo, desde }, avisos) {
   const entradas = [];
   for (let i = 0; i < cuerpo.length; i++) {
     const crudo = cuerpo[i].trim();
@@ -134,7 +138,7 @@ function entradasPropia(cuerpo, avisos) {
       avisos.push(`Cambios: no entendí la línea «${corto(linea)}» (tiene que empezar con la fecha AAAA-MM-DD): no se usa para las novedades.`);
       continue;
     }
-    const it = item(m[5]);
+    const it = item(m[5], desde + i);
     it.redaccion = RE_REDACCION.test(linea);
     entradas.push({
       orden: Number(`${m[2]}${m[3]}${m[4]}`), version: m[1] === undefined ? null : Number(m[1]), fecha: `${m[2]}-${m[3]}-${m[4]}`, titulo: '',
@@ -146,12 +150,12 @@ function entradasPropia(cuerpo, avisos) {
 
 export function leerCambios(texto, { modo = 'bcdd' } = {}) {
   const avisos = [];
-  const cuerpo = seccion(lineasLimpias(texto), modo);
-  if (cuerpo === null) {
+  const encontrada = seccion(lineasLimpias(texto), modo);
+  if (encontrada === null) {
     avisos.push(`Cambios: no encontré la sección «Cambios» (${modo === 'bcdd' ? 'en el contrato es la sección 5' : 'en reglas.md es «## Cambios»'}).`);
     return { entradas: [], avisos };
   }
-  const entradas = modo === 'bcdd' ? entradasBcdd(cuerpo, avisos) : entradasPropia(cuerpo, avisos);
+  const entradas = modo === 'bcdd' ? entradasBcdd(encontrada, avisos) : entradasPropia(encontrada, avisos);
   // La más nueva primero; a igual orden, como están en el archivo.
   entradas.sort((a, b) => b.orden - a.orden);
   return { entradas, avisos };

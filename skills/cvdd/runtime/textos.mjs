@@ -6,7 +6,9 @@ export const TEXTOS = {
   cerrarGuia: 'Cerrar la guía',
   cierreTitulo: 'Esto es lo que tenías que ver',
   novedadTitulo: 'Novedad',
-  novedadPregunta: (titulo) => `Hay una novedad en «${titulo}».`,
+  // La tarjeta de una novedad sin texto del equipo (`novedades` del journey): una plantilla fija con el título del journey, nunca texto de los Cambios.
+  novedadTexto: (titulo) => `Cambió cómo funciona: «${titulo}». ¿Querés ver el recorrido?`,
+  novedadIntro: (titulo) => `Cambió cómo funciona: «${titulo}». Te mostramos el recorrido.`,
   novedadVer: 'Ver cómo funciona',
   novedadAhoraNo: 'Ahora no',
   novedadEmpezar: 'Empezar',

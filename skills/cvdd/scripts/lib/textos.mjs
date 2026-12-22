@@ -40,3 +40,22 @@ export function revisarTexto(texto) {
   if (jerga.length) out.push(`usa jerga técnica (${jerga.map((j) => `«${j}»`).join(', ')}).`);
   return out;
 }
+
+// Lo que un texto que se ve en producción (docs/cvdd.md §5.1, `novedades`) no debería llevar: separadores de las líneas de Cambios y de las
+// tablas («|», «·»), un correo o una serie de dígitos como de teléfono (7 o más, con espacios, guiones, puntos o paréntesis; un importe
+// con «$», «€» o «£» y una fecha AAAA-MM-DD no cuentan). → '' si no hay nada, o el motivo listo para «(…)»; nunca repite el texto.
+const RE_CORREO = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+const RE_TELEFONO = /\+?\d(?:[\d\s().-]*\d)?/g;
+export function motivoDatosDePersona(texto) {
+  const t = String(texto);
+  const contiene = [];
+  if (t.includes('|')) contiene.push('«|»');
+  if (t.includes('·')) contiene.push('«·»');
+  if (RE_CORREO.test(t)) contiene.push('un correo electrónico');
+  const sinImportes = t.replace(/\d{4}-\d{2}-\d{2}/g, ' ').replace(/[$€£]\s?\d[\d.,]*/g, ' ').replace(RE_CORREO, ' ');
+  const telefono = (sinImportes.match(RE_TELEFONO) ?? []).some((serie) => serie.replace(/\D/g, '').length >= 7);
+  const partes = [];
+  if (contiene.length) partes.push(`contiene ${contiene.join(', ')}`);
+  if (telefono) partes.push('parece llevar un teléfono');
+  return partes.join(' y ');
+}

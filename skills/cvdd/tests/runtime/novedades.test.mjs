@@ -1,6 +1,7 @@
-// v0.4 · Tours de novedades (docs/cvdd.md §7.3, §9): al compilar (`ayuda` y `validacion`) se leen los Cambios de la fuente de reglas
-// y, de cada entrada que cita una RN o un REQ que cita un journey de `ayuda`, sale una novedad: el texto corto (de la sección 9) que
-// verá la persona una vez. «(redacción)» no es una novedad. Lo que no se entiende se avisa; nunca corta el build.
+// v0.4 · Tours de novedades (docs/cvdd.md §7.3, §9): al compilar (`ayuda` y `validacion`) se leen los Cambios de la fuente de reglas, pero SOLO
+// para decidir qué journeys de `ayuda` tienen una novedad y de qué versión: ningún texto de Cambios llega al bundle (S13, privado por
+// construcción). El texto de la tarjeta lo arma el runtime con el `titulo` del journey, o es el que el equipo escribió en `novedades` del journey.
+// «(redacción)» no es una novedad. Lo que no se entiende se avisa; nunca corta el build.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { calcularNovedades, origenDe } from '../../scripts/lib/novedades.mjs';
@@ -11,8 +12,7 @@ import { copiarEjemplo, limpiar, reemplazar, escribir, leer } from './helpers.mj
 afterEach(limpiar);
 
 const ORIGEN = origenDe('bcdd/contrato.md');
-const TEXTO_V2 = 'Cambió: antes "el encargado recibe un aviso", ahora "el pedido queda frenado hasta su aprobación".';
-const TEXTO_REQ = 'Cambió: pasa de aviso a aprobación obligatoria.';
+const J01 = { id: 'J-01', modos: ['ayuda'], contrato: { version: 2, req: 'REQ-03', rn: ['RN-02'] } };
 
 test('el origen es un nombre corto y estable de la fuente: no deja la ruta del contrato en producción', () => {
   assert.match(ORIGEN, /^[0-9a-f]{6}$/);
@@ -20,28 +20,28 @@ test('el origen es un nombre corto y estable de la fuente: no deja la ruta del c
   assert.notEqual(origenDe('bcdd/ventas.md'), ORIGEN);
 });
 
-test('el contrato de ejemplo: J-01 (cita REQ-03 y RN-02) recibe la novedad de la v2, con el texto limpio de IDs y de la sección 9', () => {
+test('el contrato de ejemplo: J-01 (cita REQ-03 y RN-02) recibe la novedad de la v2, y el bundle no lleva ni una palabra de Cambios', () => {
   const dir = copiarEjemplo();
   for (const modo of ['ayuda', 'validacion']) {
     const r = construirBundle(dir, { modo, build: 'b1', entorno: 'staging' });
     assert.equal(r.ok, true);
     assert.deepEqual(r.avisos, [], modo);
-    assert.deepEqual(r.bundle.novedades, {
-      ultimas: { [ORIGEN]: 2 },
-      entradas: [{ journey: 'J-01', origen: ORIGEN, orden: 2, textos: [TEXTO_V2, TEXTO_REQ] }],
-    }, modo);
-    // Ni IDs ni rutas del contrato viajan a producción.
-    assert.doesNotMatch(JSON.stringify(r.bundle.novedades), /RN-|REQ-|bcdd|contrato/, modo);
+    assert.deepEqual(r.bundle.novedades, { ultimas: { [ORIGEN]: 2 }, entradas: [{ journey: 'J-01', origen: ORIGEN, orden: 2 }] }, modo);
+    assert.doesNotMatch(JSON.stringify(r.bundle.novedades), /RN-|REQ-|bcdd|contrato|encargado|aviso|aprobaci/i, modo);
   }
 });
 
-test('una entrada «(redacción)», entera o una línea, no es una novedad; una versión sin nada que cite un journey tampoco', () => {
+test('«(redacción)» no es una novedad: la entrada entera, o cada línea que cita al journey (si queda una línea de cambio, la novedad sigue)', () => {
   const dir = copiarEjemplo();
   reemplazar(dir, 'bcdd/contrato.md', '### v2 — 2026-03-18 — reunión de seguimiento del 17/03', '### v2 — 2026-03-18 — ortografía (redacción)');
   assert.equal(construirBundle(dir, { modo: 'ayuda' }).bundle.novedades, undefined);
-  const otro = copiarEjemplo();
-  reemplazar(otro, 'bcdd/contrato.md', 'ahora "el pedido queda frenado hasta su aprobación".', 'ahora "el pedido queda frenado hasta su aprobación". (redacción)');
-  assert.deepEqual(construirBundle(otro, { modo: 'ayuda' }).bundle.novedades.entradas.map((e) => e.textos), [[TEXTO_REQ]]);
+  const una = copiarEjemplo();
+  reemplazar(una, 'bcdd/contrato.md', 'ahora "el pedido queda frenado hasta su aprobación".', 'ahora "el pedido queda frenado hasta su aprobación". (redacción)');
+  assert.deepEqual(construirBundle(una, { modo: 'ayuda' }).bundle.novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 2 }], 'queda la línea de REQ-03');
+  const ambas = copiarEjemplo();
+  reemplazar(ambas, 'bcdd/contrato.md', 'ahora "el pedido queda frenado hasta su aprobación".', 'ahora "el pedido queda frenado hasta su aprobación". (redacción)');
+  reemplazar(ambas, 'bcdd/contrato.md', 'pasa de aviso a aprobación obligatoria.', 'pasa de aviso a aprobación obligatoria. (redaccion)');
+  assert.equal(construirBundle(ambas, { modo: 'ayuda' }).bundle.novedades, undefined);
 });
 
 test('solo los journeys con modo ayuda reciben novedad', () => {
@@ -50,33 +50,58 @@ test('solo los journeys con modo ayuda reciben novedad', () => {
   assert.equal(construirBundle(dir, { modo: 'validacion', entorno: 'staging' }).bundle.novedades, undefined);
 });
 
-test('«Diferencia detectada» y «Contradicción atajada» no son novedades para quien usa la pantalla', () => {
-  const dir = copiarEjemplo();
-  reemplazar(dir, 'bcdd/contrato.md', '- **Pasa a fuera de alcance:**', '- **Diferencia detectada:** RN-02, el sistema hoy avisa en vez de frenar.\n- **Contradicción atajada:** REQ-03, dos fuentes se contradecían.\n- **Pasa a fuera de alcance:**');
-  const textos = construirBundle(dir, { modo: 'ayuda' }).bundle.novedades.entradas.map((e) => e.textos);
-  assert.deepEqual(textos, [[TEXTO_V2, TEXTO_REQ]]);
+test('«Diferencia detectada», «Contradicción atajada», una aprobación o una entrega no son novedades ni dan aviso; una versión sin nada que cite un journey tampoco', () => {
+  const { entradas } = leerCambios([
+    '## 5. Cambios', '', '### v3 — 2026-05-01 — x',
+    '- **Diferencia detectada:** RN-02, el sistema hoy avisa en vez de frenar.',
+    '- **Contradicción atajada:** REQ-03, dos fuentes se contradecían.',
+    '- **Construido a riesgo:** RN-02 · decide alguien.',
+    '- **Línea base:** RN-02 y REQ-03 vigentes.',
+    '- Aprobado por el cliente: RN-02 y REQ-03 · alguien · v3',
+    '- **Entregado:** REQ-03, lo recibió alguien.',
+    '- **Aprobación del equipo:** REQ-03 · alguien.',
+    '', '### v4 — 2026-05-02 — y', '- **Modificado:** REQ-09, otra pantalla.',
+  ].join('\n'), { modo: 'bcdd' });
+  const r = calcularNovedades({ fuentes: [{ ruta: 'bcdd/contrato.md', entradas }], journeys: [J01], modo: 'bcdd' });
+  assert.equal(r.novedades, null);
+  assert.deepEqual(r.avisos, []);
 });
 
-test('un texto del contrato que no cumple la sección 9 (largo o jerga) no se muestra: sale uno genérico y el build avisa', () => {
-  const dir = copiarEjemplo();
-  const largo = 'uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciseis diecisiete dieciocho diecinueve veinte veintiuno veintidos veintitres veinticuatro veinticinco veintiseis';
-  reemplazar(dir, 'bcdd/contrato.md', 'antes "el encargado recibe un aviso", ahora "el pedido queda frenado hasta su aprobación".', largo);
-  reemplazar(dir, 'bcdd/contrato.md', 'pasa de aviso a aprobación obligatoria.', 'el payload del endpoint cambia.');
-  const r = construirBundle(dir, { modo: 'ayuda' });
-  assert.equal(r.ok, true, 'es una advertencia, no un fallo');
-  assert.deepEqual(r.bundle.novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 2, textos: ['Esta pantalla cambió en la versión 2 del contrato. Repasá la guía para verlo.'] }]);
-  assert.equal(r.avisos.length, 2);
-  assert.match(r.avisos[0], /^bcdd\/contrato\.md: la novedad de J-01 \(versión 2\) no cumple la sección 9 \(tiene 27 palabras; el máximo es 25\): se muestra un texto genérico\.$/);
-  assert.match(r.avisos[1], /usa jerga técnica \(«payload», «endpoint»\)/);
+test('las 13 etiquetas de cambio de BCDD seleccionan (sin distinguir mayúsculas ni tildes) y el texto de la línea no entra a la novedad', () => {
+  const etiquetas = ['Nuevo', 'Nueva', 'Modificado', 'Modificada', 'Eliminado', 'Eliminada', 'Regla modificada', 'Regla nueva', 'Regla eliminada', 'Requisito modificado', 'Requisito nuevo', 'Requisito eliminado', 'Pasa a fuera de alcance', 'MODIFICADO'];
+  for (const etiqueta of etiquetas) {
+    const { entradas } = leerCambios(`## 5. Cambios\n\n### v3 — 2026-05-01 — x\n- **${etiqueta}:** RN-02, cambia el plazo de entrega.\n`, { modo: 'bcdd' });
+    const r = calcularNovedades({ fuentes: [{ ruta: 'bcdd/contrato.md', entradas }], journeys: [J01], modo: 'bcdd' });
+    assert.deepEqual(r.novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 3 }], etiqueta);
+    assert.deepEqual(r.avisos, [], etiqueta);
+  }
 });
 
-test('una entrada que no se entiende se avisa en el build y las otras siguen valiendo', () => {
+test('una etiqueta que no es de cambio, o una línea sin etiqueta, que cita al journey no genera novedad y el build avisa con el número de línea, nunca con su texto', () => {
   const dir = copiarEjemplo();
-  reemplazar(dir, 'bcdd/contrato.md', '### v1 — 2026-03-04 — reunión inicial', '### Primera versión\n- **Nuevo:** RN-02.\n\n### v1 — 2026-03-04 — reunión inicial');
+  const contrato = leer(dir, 'bcdd/contrato.md');
+  const lineaNueva = contrato.split('\n').findIndex((l) => l.startsWith('- **Pasa a fuera de alcance:**')) + 1; // la 1.ª de las dos que se agregan
+  reemplazar(dir, 'bcdd/contrato.md', '- **Pasa a fuera de alcance:**', '- **Nueva regla:** RN-02, ZZ-TEXTO-SECRETO-ZZ.\n- RN-02 sin etiqueta ZZ-OTRO-SECRETO-ZZ.\n- **Pasa a fuera de alcance:**');
   const r = construirBundle(dir, { modo: 'ayuda' });
   assert.equal(r.ok, true);
-  assert.deepEqual(r.avisos, ['bcdd/contrato.md: Cambios: no entendí la entrada «### Primera versión» (tiene que ser «### vN — fecha — motivo»): no se usa para las novedades.']);
-  assert.equal(r.bundle.novedades.entradas.length, 1);
+  assert.deepEqual(r.avisos, [
+    `bcdd/contrato.md: Cambios: la línea ${lineaNueva} cita lo que muestra J-01 pero no lleva una etiqueta de cambio de BCDD (Nuevo, Modificado, Eliminado, Regla modificada…): no genera novedad (si es un cambio, usá una de esas etiquetas).`,
+    `bcdd/contrato.md: Cambios: la línea ${lineaNueva + 1} cita lo que muestra J-01 pero no lleva una etiqueta de cambio de BCDD (Nuevo, Modificado, Eliminado, Regla modificada…): no genera novedad (si es un cambio, usá una de esas etiquetas).`,
+  ]);
+  assert.equal(lineaNueva, 78, 'la primera línea agregada es la 78 del contrato de ejemplo');
+  assert.doesNotMatch(JSON.stringify(r), /SECRETO/);
+  assert.deepEqual(r.bundle.novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 2 }], 'las líneas de cambio de siempre siguen dando la novedad');
+});
+
+test('el número de línea del aviso es el del archivo: cuenta el encabezado, y los bloques de código y comentarios no lo corren', () => {
+  const texto = ['---', 'bcdd: 1', '---', '', '```', 'uno', 'dos', '```', '<!-- tres', 'cuatro -->', '## 5. Cambios', '', '### v3 — 2026-05-01 — x', '- **Algo raro:** RN-02, texto.'].join('\n');
+  const { entradas } = leerCambios(texto, { modo: 'bcdd' });
+  assert.equal(entradas[0].items[0].linea, 14);
+  const { avisos } = calcularNovedades({ fuentes: [{ ruta: 'bcdd/contrato.md', entradas }], journeys: [J01], modo: 'bcdd' });
+  assert.match(avisos[0], /: Cambios: la línea 14 cita lo que muestra J-01 /);
+  // Una línea continuada con sangría cuenta desde donde empieza.
+  const cont = leerCambios('## 5. Cambios\n\n### v3 — 2026-05-01 — x\n- **Nuevo:** REQ-01,\n  sigue acá.\n- **Modificado:** REQ-02.\n', { modo: 'bcdd' });
+  assert.deepEqual(cont.entradas[0].items.map((i) => i.linea), [4, 6]);
 });
 
 test('con un ID que BCDD renombró al dividir el contrato, el journey con el ID viejo igual recibe la novedad', () => {
@@ -85,33 +110,44 @@ test('con un ID que BCDD renombró al dividir el contrato, el journey con el ID 
   const sin = calcularNovedades({ fuentes: [{ ruta: 'bcdd/ventas.md', entradas }], journeys: [journey], modo: 'bcdd' });
   assert.equal(sin.novedades, null);
   const con = calcularNovedades({ fuentes: [{ ruta: 'bcdd/ventas.md', entradas }], journeys: [journey], equivalencias: new Map([['RN-02', 'VEN-RN-02']]), modo: 'bcdd' });
-  assert.deepEqual(con.novedades.entradas.map((e) => [e.journey, e.orden, e.textos]), [['J-01', 4, ['Cambió: cambia el plazo.']]]);
+  assert.deepEqual(con.novedades.entradas.map((e) => [e.journey, e.orden, e.texto]), [['J-01', 4, undefined]]);
 });
 
-test('varias líneas de una entrada que citan al journey se juntan en una novedad (hasta tres textos, sin repetir)', () => {
+test('varias líneas de una entrada que citan al journey son una sola novedad; una versión repetida (dos ramas) también', () => {
   const lineas = [1, 2, 3, 4].map((n) => `- **Modificado:** REQ-03, cambio número ${n}.`).join('\n') + '\n- **Modificado:** RN-02, cambio número 1.';
-  const { entradas } = leerCambios(`## 5. Cambios\n\n### v5 — 2026-05-01 — x\n${lineas}\n`, { modo: 'bcdd' });
-  const journey = { id: 'J-01', modos: ['ayuda'], contrato: { version: 5, req: 'REQ-03', rn: ['RN-02'] } };
-  const { novedades } = calcularNovedades({ fuentes: [{ ruta: 'bcdd/contrato.md', entradas }], journeys: [journey], modo: 'bcdd' });
-  assert.deepEqual(novedades.entradas[0].textos, ['Cambió: cambio número 1.', 'Cambió: cambio número 2.', 'Cambió: cambio número 3.']);
+  const { entradas } = leerCambios(`## 5. Cambios\n\n### v5 — 2026-05-01 — x\n${lineas}\n\n### v5 — 2026-05-02 — x otra vez\n- **Nuevo:** RN-02, otra.\n`, { modo: 'bcdd' });
+  const { novedades } = calcularNovedades({ fuentes: [{ ruta: 'bcdd/contrato.md', entradas }], journeys: [J01], modo: 'bcdd' });
+  assert.deepEqual(novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 5 }]);
 });
 
-test('modo propia: las novedades salen de «## Cambios» de cvdd/reglas.md, ordenadas por fecha; si de la línea no queda nada que decir, el texto es genérico', () => {
-  const { entradas } = leerCambios('## Cambios\n\n- 2026-12-10 · alta de RN-01 y RN-02\n- 2026-12-12 · RN-02 ahora no se suma a otra promoción\n', { modo: 'propia' });
+test('modo propia: las novedades salen de «## Cambios» de cvdd/reglas.md, ordenadas por fecha, sin texto de las líneas', () => {
+  const { entradas } = leerCambios('## Cambios\n\n- 2026-12-10 · alta de RN-01, RN-02 y RN-03 · confirmó Rosa\n- 2026-12-12 · RN-02 ahora no se suma a otra promoción\n', { modo: 'propia' });
   const journey = { id: 'J-01', modos: ['ayuda'], contrato: { version: 1, rn: ['RN-02'] } };
   const { novedades, avisos } = calcularNovedades({ fuentes: [{ ruta: 'cvdd/reglas.md', entradas }], journeys: [journey], modo: 'propia' });
   const origen = origenDe('cvdd/reglas.md');
   assert.deepEqual(avisos, []);
   assert.deepEqual(novedades, {
     ultimas: { [origen]: 20261212 },
-    entradas: [
-      { journey: 'J-01', origen, orden: 20261210, textos: ['Esta pantalla cambió el 2026-12-10. Repasá la guía para verlo.'] },
-      { journey: 'J-01', origen, orden: 20261212, textos: ['Cambió: ahora no se suma a otra promoción.'] },
-    ],
+    entradas: [{ journey: 'J-01', origen, orden: 20261210 }, { journey: 'J-01', origen, orden: 20261212 }],
   });
 });
 
-test('un proyecto en modo propia: el bundle de ayuda lleva la novedad de reglas.md', () => {
+test('modo propia: una línea de aprobación, entrega o confirmación al principio (también con «ó») no es un cambio de la pantalla', () => {
+  const journey = { id: 'J-01', modos: ['ayuda'], contrato: { version: 1, rn: ['RN-01'] } };
+  const novedades = (linea) => {
+    const { entradas } = leerCambios(`## Cambios\n\n${linea}\n`, { modo: 'propia' });
+    return calcularNovedades({ fuentes: [{ ruta: 'cvdd/reglas.md', entradas }], journeys: [journey], modo: 'propia' }).novedades;
+  };
+  for (const linea of [
+    '- 2026-12-12 · Confirmó Rosa el cambio de RN-01', '- 2026-12-12 · Aprobó Rosa RN-01', '- 2026-12-12 · Entregó Rosa RN-01',
+    '- 2026-12-12 · Aprobado por el cliente: RN-01', '- 2026-12-12 · Entregado: RN-01', '- 2026-12-12 · Aprobación del cliente: RN-01', '- 2026-12-12 · confirmada RN-01',
+  ]) assert.equal(novedades(linea), null, linea);
+  // Un cambio que no empieza así sí, aunque nombre a alguien más adelante: de la línea no sale ninguna palabra.
+  const r = novedades('- 2026-12-12 · RN-01 confirmada por Rosa (dueña)');
+  assert.deepEqual(r.entradas.map((e) => Object.keys(e)), [['journey', 'origen', 'orden']]);
+});
+
+test('un proyecto en modo propia: el bundle de ayuda lleva la novedad de reglas.md y nada de su texto', () => {
   const dir = copiarEjemplo();
   // Pasa la demo a modo propia con las mismas reglas: reglas.md con su propia sección de cambios.
   escribir(dir, 'cvdd/reglas.md', `---\ncvdd-reglas: 1\nversion: 2\n---\n\n## Reglas del negocio\n\n| ID | Regla | Estado | Fuente |\n|---|---|---|---|\n| RN-02 | Cuando un pedido hace que el comprador supere su límite, queda frenado hasta que el encargado lo aprueba o lo rechaza. | Acordada | Marta · 2026-03-17 |\n\n## Cambios\n\n- 2026-03-18 · RN-02 pasa de aviso a aprobación obligatoria\n`);
@@ -119,81 +155,56 @@ test('un proyecto en modo propia: el bundle de ayuda lleva la novedad de reglas.
   reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', '  req: REQ-03\n', '');
   const r = construirBundle(dir, { modo: 'ayuda' });
   assert.equal(r.ok, true, JSON.stringify(r.problemas));
-  assert.deepEqual(r.bundle.novedades.entradas.map((e) => [e.journey, e.orden, e.textos]), [['J-01', 20260318, ['Cambió: pasa de aviso a aprobación obligatoria.']]]);
+  assert.deepEqual(r.bundle.novedades.entradas, [{ journey: 'J-01', origen: origenDe('cvdd/reglas.md'), orden: 20260318 }]);
+  assert.equal(JSON.stringify(r.bundle).includes('aprobación obligatoria'), false);
   assert.equal(leer(dir, 'cvdd/reglas.md').includes('RN-02 pasa'), true);
 });
 
-// ── v0.4 endurecido (S12, A1 y A12): a producción solo viaja el texto de un cambio ───────────────────────────────────────────────
-const APROBACION = '- Aprobado por el cliente: RN-02 y REQ-03 · Juan Pérez · mail · v3';
-const todoElTexto = (r) => JSON.stringify(r.bundle.novedades ?? null);
+// ── S13 · el texto que escribe el equipo (`novedades` del journey) ─────────────────────────────────────────────────────────────────
+const conTextoDelEquipo = (dir, lineas) => reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', 'datos_origen: propuesto-por-agente', `novedades:\n${lineas}\ndatos_origen: propuesto-por-agente`);
 
-test('A1 · una línea de aprobación del cliente (con nombre, medio y versión) no es una novedad y su nombre no sale del contrato', () => {
-  // Dentro de la entrada v2: las novedades de v2 siguen igual y sin el nombre.
-  const dentro = copiarEjemplo();
-  reemplazar(dentro, 'bcdd/contrato.md', '- **Pasa a fuera de alcance:**', `${APROBACION}\n- **Pasa a fuera de alcance:**`);
-  const a = construirBundle(dentro, { modo: 'ayuda' });
-  assert.deepEqual(a.bundle.novedades.entradas.map((e) => e.textos), [[TEXTO_V2, TEXTO_REQ]]);
-  assert.doesNotMatch(todoElTexto(a), /Juan|P[eé]rez|mail|aprobado|Aprobado/);
-  // Como entrada propia: no hay novedad de esa versión.
-  const aparte = copiarEjemplo();
-  reemplazar(aparte, 'bcdd/contrato.md', '### v2 — 2026-03-18 — reunión de seguimiento del 17/03', `### v3 — 2026-03-20 — aprobación del cliente\n${APROBACION}\n\n### v2 — 2026-03-18 — reunión de seguimiento del 17/03`);
-  const b = construirBundle(aparte, { modo: 'ayuda' });
-  assert.deepEqual((b.bundle.novedades?.entradas ?? []).filter((e) => e.orden === 3), []);
-  assert.doesNotMatch(todoElTexto(b), /Juan|P[eé]rez|mail|aprobado|Aprobado/);
+test('S13 · el texto de `novedades` del journey para esa versión va a la novedad; una versión sin texto lleva solo { journey, origen, orden }', () => {
+  const dir = copiarEjemplo();
+  conTextoDelEquipo(dir, '  2: "Ahora un pedido que pasa el crédito espera al encargado."\n  7: "Una versión que no existe."');
+  const r = construirBundle(dir, { modo: 'ayuda' });
+  assert.deepEqual(r.avisos, []);
+  assert.deepEqual(r.bundle.novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 2, texto: 'Ahora un pedido que pasa el crédito espera al encargado.' }]);
+  // Otra versión: ese texto no se usa.
+  const otra = copiarEjemplo();
+  conTextoDelEquipo(otra, '  3: "Es de otra versión."');
+  assert.deepEqual(construirBundle(otra, { modo: 'ayuda' }).bundle.novedades.entradas, [{ journey: 'J-01', origen: ORIGEN, orden: 2 }]);
+  // El texto del equipo no cambia la huella del journey (no es lo que se probó).
+  const base = construirBundle(copiarEjemplo(), { modo: 'validacion', build: 'b', entorno: 'staging' }).bundle.journeys.find((j) => j.id === 'J-01');
+  const con = construirBundle(dir, { modo: 'validacion', build: 'b', entorno: 'staging' }).bundle.journeys.find((j) => j.id === 'J-01');
+  assert.equal(con.huella, base.huella);
+  assert.equal(JSON.stringify(con).includes('Ahora un pedido'), false, 'el journey del bundle no lleva el campo novedades');
 });
 
-test('A1 · solo las etiquetas de cambio de BCDD valen: aprobación, entrega, línea base y lo que no tiene etiqueta no son novedades', () => {
-  const journey = { id: 'J-01', modos: ['ayuda'], contrato: { version: 3, req: 'REQ-03', rn: ['RN-02'] } };
-  const novedad = (linea) => {
-    const { entradas } = leerCambios(`## 5. Cambios\n\n### v3 — 2026-05-01 — x\n${linea}\n`, { modo: 'bcdd' });
-    return calcularNovedades({ fuentes: [{ ruta: 'bcdd/contrato.md', entradas }], journeys: [journey], modo: 'bcdd' }).novedades;
-  };
-  // Cada etiqueta de cambio de BCDD (Actualizar: Nuevo, Modificado, Eliminado, pasa a fuera de alcance; y «Regla modificada»).
-  const prefijo = (etiqueta) => (/nuev/i.test(etiqueta) ? 'Nuevo' : /elimin/i.test(etiqueta) ? 'Se quitó' : 'Cambió');
-  for (const etiqueta of ['Nuevo', 'Nueva', 'Modificado', 'Modificada', 'Eliminado', 'Eliminada', 'Regla modificada', 'Regla nueva', 'Regla eliminada', 'Requisito modificado', 'Pasa a fuera de alcance', 'MODIFICADO']) {
-    assert.deepEqual(novedad(`- **${etiqueta}:** RN-02, cambia el plazo de entrega.`)?.entradas.map((e) => e.textos), [[`${prefijo(etiqueta)}: cambia el plazo de entrega.`]], etiqueta);
-  }
-  // Lo que no es un cambio de lo que la persona hace en la pantalla.
-  for (const linea of [
-    '- Aprobado por el cliente: RN-02 y REQ-03 · Juan Pérez · mail · v3',
-    '- **Aprobado por el cliente:** RN-02, la aprobó Juan Pérez.',
-    '- **Aprobación del equipo:** REQ-03 · Ana Ruiz · v3',
-    '- **Entregado:** REQ-03, lo confirmó Ana Ruiz por mail.',
-    '- **Construido a riesgo:** RN-02 · decide Ana Ruiz · 2026-05-01',
-    '- **Línea base:** RN-02 y REQ-03 vigentes, declarados por Ana Ruiz.',
-    '- RN-02 y REQ-03 sin etiqueta, cambia el plazo de entrega.',
-    '- **Nota:** RN-02, cambia el plazo de entrega.',
-  ]) assert.equal(novedad(linea), null, linea);
-  // Con una etiqueta de cambio pero con nombre, medio o versión al final, tampoco: ese pedazo no es de la persona que usa la pantalla.
-  for (const linea of [
-    '- **Modificado:** RN-02, cambia el plazo · Juan Pérez · mail · v3',
-    '- **Modificado:** RN-02, cambia el plazo, lo aprobó Juan Pérez · v3',
-    '- **Modificado:** RN-02, cambia el plazo · reunión',
-  ]) assert.equal(novedad(linea), null, linea);
+test('S13 · modo propia: la clave del texto del equipo es la fecha de la línea (AAAA-MM-DD) o su versión «vN»', () => {
+  const journey = { id: 'J-01', modos: ['ayuda'], contrato: { version: 1, rn: ['RN-01'] }, novedades: { '2026-12-12': 'El tope cambió.', 4: 'Descuento nuevo.' } };
+  const { entradas } = leerCambios('## Cambios\n\n- 2026-12-10 · alta de RN-01\n- 2026-12-12 · RN-01 cambia el tope\n- v4 · 2026-12-14 · RN-01 nueva\n', { modo: 'propia' });
+  const { novedades } = calcularNovedades({ fuentes: [{ ruta: 'cvdd/reglas.md', entradas }], journeys: [journey], modo: 'propia' });
+  const origen = origenDe('cvdd/reglas.md');
+  assert.deepEqual(novedades.entradas, [
+    { journey: 'J-01', origen, orden: 20261210 },
+    { journey: 'J-01', origen, orden: 20261212, texto: 'El tope cambió.' },
+    { journey: 'J-01', origen, orden: 20261214, texto: 'Descuento nuevo.' },
+  ]);
 });
 
-test('A1 · modo propia: lo que sigue al primer « · » de la línea (quién lo confirmó, por qué medio) nunca viaja, y una aprobación o entrega no es una novedad', () => {
-  const journey = { id: 'J-01', modos: ['ayuda'], contrato: { version: 1, rn: ['RN-02'] } };
-  const texto = (lineas) => {
-    const { entradas } = leerCambios(`## Cambios\n\n${lineas}\n`, { modo: 'propia' });
-    return calcularNovedades({ fuentes: [{ ruta: 'cvdd/reglas.md', entradas }], journeys: [journey], modo: 'propia' }).novedades?.entradas.map((e) => e.textos) ?? null;
-  };
-  assert.deepEqual(texto('- 2026-12-12 · RN-02 ahora no se suma a otra promoción · confirmó Rosa Díaz'), [['Cambió: ahora no se suma a otra promoción.']]);
-  // Con el medio o la versión al final, la línea entera es de quien la anotó: no es una novedad.
-  assert.equal(texto('- 2026-12-12 · RN-02 ahora no se suma a otra promoción · confirmó Rosa Díaz · mail'), null);
-  assert.equal(texto('- 2026-12-12 · RN-02 ahora no se suma a otra promoción · v4'), null);
-  assert.equal(texto('- 2026-12-13 · Aprobado por el cliente: RN-02 · Rosa Díaz · mail'), null);
-  assert.equal(texto('- 2026-12-13 · Entregado: RN-02 · Rosa Díaz'), null);
+test('S13 · un texto del equipo con «|», «·», un correo o un teléfono se compila pero el build avisa (sin repetir el texto)', () => {
+  const dir = copiarEjemplo();
+  conTextoDelEquipo(dir, '  2: "Cambió, escribile a ana@empresa.com · 11 5555-1234."');
+  const r = construirBundle(dir, { modo: 'ayuda' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.avisos, ['J-01: «novedades.2» se ve en producción y no debería llevar datos de una persona (contiene «·», un correo electrónico y parece llevar un teléfono): sacalos.']);
+  assert.equal(r.bundle.novedades.entradas[0].texto, 'Cambió, escribile a ana@empresa.com · 11 5555-1234.', 'es del equipo: se respeta lo que escribió');
 });
 
-test('A12 · U+2028, U+2029 y U+0085 también cortan la línea: lo que sigue no se cuela con la etiqueta de la anterior', () => {
-  for (const corte of ['\u2028', '\u2029', '\u0085', '\r', '\v', '\f']) {
-    const dir = copiarEjemplo();
-    reemplazar(dir, 'bcdd/contrato.md', '- **Pasa a fuera de alcance:**', `- **Modificado:** REQ-03, pasa de aviso a aprobación obligatoria.${corte}- **Aprobado por el cliente:** RN-02 · Zoilo Quispe · mail · v3${corte}- **Pasa a fuera de alcance:**`);
-    const r = construirBundle(dir, { modo: 'ayuda' });
-    assert.doesNotMatch(todoElTexto(r), /Zoilo|Quispe|mail|Aprobado/, JSON.stringify(corte));
-    assert.deepEqual(r.bundle.novedades.entradas.map((e) => e.textos), [[TEXTO_V2, TEXTO_REQ]], JSON.stringify(corte));
-  }
-  const { entradas } = leerCambios('## 5. Cambios\n\n### v2 — 2026-03-18 — x\n- **Nuevo:** REQ-01, uno.\u2028- **Modificado:** REQ-02, dos.\n', { modo: 'bcdd' });
-  assert.deepEqual(entradas[0].items.map((i) => i.etiqueta), ['Nuevo', 'Modificado']);
+test('S13 · PRESERVE · el bundle de journeys no cambia: sin Cambios que lo cite no hay `novedades`, y `off`/`validacion` arman lo mismo que antes', () => {
+  const dir = copiarEjemplo();
+  reemplazar(dir, 'bcdd/contrato.md', '### v2 — 2026-03-18 — reunión de seguimiento del 17/03', '### v2 — 2026-03-18 — ortografía (redacción)');
+  const r = construirBundle(dir, { modo: 'ayuda' });
+  assert.equal(Object.hasOwn(r.bundle, 'novedades'), false);
+  assert.deepEqual(Object.keys(r.bundle).sort(), ['build', 'cvdd', 'journeys', 'modo']);
 });

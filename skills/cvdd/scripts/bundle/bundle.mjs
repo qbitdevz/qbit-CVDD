@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { leerCambios } from '../lib/cambios.mjs';
 import { cargarFuente } from '../lib/fuente.mjs';
 import { cargarConfig, cargarJourneys, textoProblema } from '../lib/journey.mjs';
-import { calcularNovedades } from '../lib/novedades.mjs';
+import { avisosDeTextosDelEquipo, calcularNovedades } from '../lib/novedades.mjs';
 import { citaContrato } from '../playwright/traducir.mjs';
 
 export const MODOS_BUNDLE = ['ayuda', 'validacion'];
@@ -74,8 +74,10 @@ export function construirJourneys(raiz, { modo } = {}) {
   return { ok: true, problemas, journeys: crudos.map((j) => entradaJourney(j, modo)), crudos, config };
 }
 
-// Las novedades de los tours de ayuda (docs/cvdd.md §7.3): salen de los Cambios de la fuente de reglas. Lo que no se entiende
-// se avisa y se salta; nunca corta el build. → { novedades | null, avisos }.
+// Las novedades de los tours de ayuda (docs/cvdd.md §7.3): los Cambios de la fuente de reglas solo deciden qué journeys de ayuda tienen una
+// novedad y de qué versión; ningún texto de Cambios entra al bundle (el texto de la tarjeta es el que el equipo escribió en `novedades` del
+// journey, o una plantilla con su título que arma el runtime). Lo que no se entiende se avisa y se salta; nunca corta el build.
+// → { novedades | null, avisos }.
 function novedadesDelProyecto(raiz, config, crudos) {
   const cargada = cargarFuente(raiz, config);
   if (cargada.problema) return { novedades: null, avisos: [`${cargada.problema.archivo}: ${cargada.problema.mensaje}: el build sigue sin tours de novedades.`] };
@@ -88,7 +90,7 @@ function novedadesDelProyecto(raiz, config, crudos) {
     return { ruta: a.ruta, entradas };
   });
   const r = calcularNovedades({ fuentes, journeys: crudos, equivalencias: fuente.equivalencias, modo: fuente.modo });
-  return { novedades: r.novedades, avisos: [...avisos, ...r.avisos] };
+  return { novedades: r.novedades, avisos: [...avisos, ...r.avisos, ...avisosDeTextosDelEquipo(crudos)] };
 }
 
 // → { ok, problemas, avisos } y, si todo es válido, `bundle` con { cvdd, modo, build, journeys } y, en `validacion`, `entorno`: el

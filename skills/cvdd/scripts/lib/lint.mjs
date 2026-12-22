@@ -7,7 +7,7 @@ import { norm } from './contrato.mjs';
 import { cargarFuente, resolverRegla, resolverRequisito } from './fuente.mjs';
 import { cargarConfig, cargarJourneys, RE_ID_JOURNEY, RUTA_CONFIG } from './journey.mjs';
 import { sellosDeRN } from './sello.mjs';
-import { revisarTexto } from './textos.mjs';
+import { motivoDatosDePersona, revisarTexto } from './textos.mjs';
 
 const ESTADOS_SIN_MISION = ['a confirmar', 'descartada', 'descartado'];
 const RN_ACTIVAS = ['acordada', 'vigente'];
@@ -133,6 +133,16 @@ export function lintProyecto(raiz) {
       }
     });
     if (typeof j.espera === 'string') for (const m of revisarTexto(j.espera)) errorDelJourney(`«espera» ${m}`);
+    // «novedades» (§5.1): el texto de la tarjeta de novedad, que se ve en producción tal cual. Se revisa como «dice» y, como no tiene
+    // que llevar datos de personas, avisa si parece llevarlos (el aviso no repite el texto).
+    if (esMapa(j.novedades)) {
+      for (const [version, texto] of Object.entries(j.novedades)) {
+        if (typeof texto !== 'string') continue;
+        for (const m of revisarTexto(texto)) errorDelJourney(`«novedades.${version}» ${m}`);
+        const motivo = motivoDatosDePersona(texto);
+        if (motivo) W(id, `«novedades.${version}» se ve en producción y no debería llevar datos de una persona (${motivo}): sacalos.`);
+      }
+    }
 
     // Sello (§6.1): journey vencido si cambió la regla o su ejemplo.
     const cambiados = [];

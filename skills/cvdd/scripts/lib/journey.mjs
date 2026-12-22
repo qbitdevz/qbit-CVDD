@@ -18,6 +18,15 @@ const esTexto = (v) => typeof v === 'string' && v.trim() !== '';
 const esMapa = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const esNumero = (v) => typeof v === 'number' && Number.isFinite(v);
 
+// Clave de `novedades`: la versión del contrato o de las reglas (un entero) o la fecha de la línea de Cambios (AAAA-MM-DD, existente en el calendario).
+export function esClaveDeNovedad(clave) {
+  if (/^\d+$/.test(clave)) return true;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clave);
+  if (!m) return false;
+  const f = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return f.getUTCFullYear() === Number(m[1]) && f.getUTCMonth() === Number(m[2]) - 1 && f.getUTCDate() === Number(m[3]);
+}
+
 function leerYaml(abs) {
   let texto;
   try {
@@ -308,6 +317,18 @@ export function validarJourney(data, roles, modo = 'bcdd') {
     else {
       for (const k of ['tiempo_maximo_s', 'errores_tolerados']) {
         if (data.limites[k] !== undefined && !esNumero(data.limites[k])) p('forma', `limites.${k} tiene que ser un número`);
+      }
+    }
+  }
+
+  // `novedades` (docs/cvdd.md §5.1): el texto de la tarjeta de novedad, que escribe el equipo, por versión (un número) o por fecha.
+  // Lo único que va a producción de un cambio del contrato: el texto de los Cambios nunca viaja.
+  if (data.novedades !== undefined && data.novedades !== null) {
+    if (!esMapa(data.novedades)) p('forma', 'novedades tiene que ser un mapa «versión: texto» (por ejemplo «2: "Ahora el pedido espera al encargado."»)');
+    else {
+      for (const [clave, texto] of Object.entries(data.novedades)) {
+        if (!esClaveDeNovedad(clave)) p('forma', `novedades: la clave «${clave}» no es una versión (un número como 2) ni una fecha AAAA-MM-DD`);
+        else if (!esTexto(texto)) p('forma', `novedades.${clave} tiene que ser un texto`);
       }
     }
   }
