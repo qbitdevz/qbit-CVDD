@@ -28,7 +28,7 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 | T2b | S7 | gentle-ai-worker, worktree ../qbit-CVDD-v02 | done | 22d5152 |
 | T2c | S8 | gentle-ai-worker, worktree ../qbit-CVDD-v02 | done | 6bad6fa |
 | T2d | S9 | gentle-ai-worker, worktree ../qbit-CVDD-v02 | done | 0087c38, 0fe52bd + see L19 |
-| T3 | S3 | worker after T2 | pending | — |
+| T3 | S3 | gentle-ai-worker, branch feat/cvdd-v0.3 | pending | — |
 | T4 | S4 | worker after T3 | pending | — |
 | T1b | S6 | gentle-ai-worker, branch feat/cvdd-equivalencias-estrictas (parallel with T2) | done | see L6 |
 | T5 | S5 | worker after T4; LLM provider/credentials decision first | pending | — |
@@ -55,3 +55,5 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 - **L18** (verification mxyogz2h-k-fhue of 0087c38): S9 met (single SIGTERM/SIGHUP exit 1 in ~5 ms; 24 docker-stop-like runs, no orphan; per-creation timeout and names as specified). Low advisories: warning still says «no se pudo confirmar» after the late creation was discarded; invisible format characters beyond the five (U+00AD, U+180E, U+2061) not removed; `--max-segundos-crear 0.0001` rounds to 0 ms. → T2e.
 - **L19** (T2e, L18 advisories): RED plugin 1 (`pro­d`), senales 4 (minimum, late-return wording), GREEN; `npm test` 446/446, `lint:ejemplo` 0/5, `lint:solo` 0, `test:e2e` green, `test:runtime` 20/20, off+senales 40/40 three runs, no orphan. Late creation discarded during discard now says «… volvió tarde y también se descartó. No hay nada que revisar a mano.»; `\p{Cf}` removed before matching; creation timeout minimum 0.001 s. Parent differential of `pareceProduccion` 0fe52bd vs new over 1530 names: 65 false→true (format characters inside a production word), 5 true→false (`pre<format char>prod`, now read as the allowed `preprod`). No further independent verification: tightening plus wording, judged proportionate.
 - **L20** (native review review-4ec753b61790453c of 0fe52bd..48c8380): approved; advisory R4: «No hay nada que revisar a mano» was printed even when another tenant failed to discard. Fixed inline test-first (RED: message printed with FALLO DESCARTAR J-01-1; GREEN): `descartar()` returns `fallidos` as data, the message names them and asks for manual cleanup. `npm test` 447/447, `test:runtime` 20/20, off+senales 41/41 three runs, no orphans.
+- **L21** (v0.2 merged as PR #7, 93fa3c3): `npm test` 447/447 on main, e2e green.
+- **L22** (user decisions for v0.3): result transport «Las dos» (the `mision.mjs sesion` receives the browser result through a local receiver when reachable, and the browser always offers «Descargar resultado» as a fallback that `mision.mjs registrar <archivo>` ingests); persona «La persona la escribe al empezar (Recomendado)» (the mission asks name, role and organisation at the start; they go into the evidence).
