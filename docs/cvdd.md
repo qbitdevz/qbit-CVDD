@@ -4,7 +4,7 @@ documento: Especificación CVDD (Client Validation Driven Development)
 version: 0.1
 estado: borrador
 actualizado: 2026-12-22
-depende_de: BCDD 0.5 (opcional: CVDD también se usa sola, con sus propias reglas en cvdd/reglas.md)
+depende_de: BCDD 0.6 (opcional: CVDD también se usa sola, con sus propias reglas en cvdd/reglas.md)
 reemplaza: "Especificación Técnica_ Metodología IVU … Gentle-AI.docx" (v1.2.1), que queda como idea original
 ---
 
@@ -21,8 +21,8 @@ reemplaza: "Especificación Técnica_ Metodología IVU … Gentle-AI.docx" (v1.2
 - Las secciones 4 a 11 son la especificación: formatos, reglas y comportamiento.
 - La sección 12 es la entrega por etapas, la 13 lo pendiente y el Anexo A una prueba en papel sobre el
   contrato de ejemplo de BCDD (Distribuidora Norte).
-- Lo que toma de BCDD está alineado con BCDD 0.5.0 (etiqueta `v0.5.0`); lo que BCDD no fija se dice en
-  el lugar donde se usa (por ejemplo, la tabla de equivalencias de ID, sección 6.3).
+- Lo que toma de BCDD está alineado con BCDD 0.6.0 (etiqueta `v0.6.0`); lo que BCDD no fija se dice en
+  el lugar donde se usa. La tabla de equivalencias de ID (sección 6.3) tiene formato fijo desde 0.6.0.
 
 **Sobre el nombre.** CVDD nació como IVU (Interacción, Validación y Usabilidad). Se renombró para
 seguir la forma de las otras metodologías y decir quién manda: BCDD acuerda con el cliente, CVDD hace
@@ -401,13 +401,28 @@ Cuando BCDD divide un contrato por módulo, los ID cambian (por ejemplo, `RN-02`
 BCDD publica una tabla de equivalencias. CVDD resuelve los ID viejos con esa tabla, sigue validando el
 sello y el lint propone actualizar el journey al ID nuevo.
 
-**Qué hace BCDD 0.5 (`references/redaccion.md`, «Proyectos grandes»).** Si el contrato supera unos 20
+**Qué hace BCDD 0.6.0 (`references/redaccion.md`, «Proyectos grandes»).** Si el contrato supera unos 20
 requisitos activos o tiene módulos independientes, `bcdd/contrato.md` queda como **índice** (problema
 general, resultados y una tabla de módulos con su enlace) y cada módulo es un contrato completo,
 `bcdd/<módulo>.md`, con su propio frontmatter `bcdd: 1` y sus ID con prefijo (`VEN-REQ-01`,
 `VEN-RN-01`). Al dividir un contrato existente, **el índice lleva una tabla de equivalencias**
-(«ID anterior → ID nuevo»), y los ID anteriores no se reutilizan. BCDD no fija el título de esa tabla
-ni sus columnas más allá de ese par.
+y los ID anteriores no se reutilizan. Desde BCDD 0.6.0 esa tabla tiene un **formato fijo**, y el lint de
+BCDD da error si no se cumple:
+
+```markdown
+## Equivalencias de ID
+
+| ID anterior | ID nuevo |
+|---|---|
+| RN-02 | VEN-RN-02 |
+| REQ-01 | VEN-REQ-01 |
+```
+
+- Encabezado `## Equivalencias de ID` (en inglés, `## ID equivalences`) y columnas `ID anterior` e
+  `ID nuevo` (en inglés, `Previous ID` y `New ID`), comparados en minúsculas y sin tildes.
+- Una fila por cada ID que cambió, reglas y requisitos; cada celda es un ID (`RN-NN` o `REQ-NN`, con o
+  sin prefijo de módulo); una regla pasa a una regla y un requisito a un requisito; el ID anterior no
+  se repite y es distinto del nuevo.
 
 **Cómo la lee CVDD** (solo con `fuente: { tipo: bcdd }`; en modo `propia` no hay tabla ni módulos):
 
@@ -415,13 +430,16 @@ ni sus columnas más allá de ese par.
    índice: las reglas y los requisitos salen de los módulos enlazados (rutas relativas a la carpeta del
    contrato y con `bcdd: 1` en su encabezado; cualquier otro `.md` enlazado se ignora). Un módulo
    enlazado que no se puede leer es un error. La versión y el estado son los del índice.
-2. La tabla de equivalencias se busca en el archivo del contrato (el índice), sin importar su título:
-   es cualquier tabla con una columna cuyo nombre diga *anterior* (o *viejo*, *antes*) y otra que diga
-   *nuevo* (o *ahora*); las demás columnas se ignoran y las filas cuyas dos celdas no son un ID de
-   regla o de requisito (`RN-NN`, `REQ-NN`, con o sin prefijo) se saltean.
-3. Un ID que un journey cita (`contrato.rn`, `contrato.req`) y que no está en el contrato pero sí en
-   la columna «anterior», con un ID nuevo que existe, se resuelve a la regla (o requisito) nueva. Se
-   valida contra ella como siempre: que esté *Acordada* o *Vigente*, el sello y el origen de los datos.
+2. La tabla de equivalencias es la primera tabla bajo `## Equivalencias de ID` (o `## ID equivalences`)
+   en el archivo del contrato (el índice), con las columnas fijas de arriba. CVDD **no acepta otros
+   títulos ni otros nombres de columna** (ni *viejo*, *antes*, *ahora*): una tabla bajo otro título no se
+   lee, y una sección con esos nombres de columna cambiados, sin tabla o con filas inválidas es un
+   error de `cvdd lint` (punto 7).
+3. **Se resuelve exactamente como BCDD 0.6.0** (`cobertura.mjs`): un ID que un journey cita
+   (`contrato.rn`, `contrato.req`) y que no está en el contrato pero sí en la columna «ID anterior», con un
+   ID nuevo que existe, se resuelve a la regla (o requisito) nueva. **No se encadena** (si `A → B` y
+   `B → C`, `A` no pasa a `C`) y, si un ID anterior se repite, **gana la primera fila**. Se valida contra la
+   regla nueva como siempre: que esté *Acordada* o *Vigente*, el sello y el origen de los datos.
 4. **El sello no cambia de algoritmo.** El journey sigue guardando el sello bajo el ID que cita y se
    compara con el de la regla nueva: si su texto no cambió con la división, el journey no vence.
    `cvdd sellar J-NN` también resuelve el ID viejo y conserva la clave del sello.
@@ -435,6 +453,15 @@ ni sus columnas más allá de ese par.
    tiene) sigue siendo el error de siempre: «cita RN-99, que no existe en el contrato».
 6. El motivo de `sin_mision` escrito con el ID anterior sigue valiendo para el ID nuevo, y una regla
    del módulo que un journey cita por su ID viejo cuenta como cubierta.
+7. **Tabla mal formada.** Validar la tabla es trabajo del lint de BCDD; CVDD no repite sus mensajes fila
+   por fila. Si la sección existe y no cumple el formato (columnas distintas de las fijas, sin tabla,
+   una regla que pasa a un requisito o al revés, un ID anterior igual al nuevo o repetido, una celda que
+   no es un ID), `cvdd lint` da **un solo error** (exit 1) y sigue usando solo las filas válidas, como
+   `cobertura.mjs`:
+
+   ```
+   ✖ bcdd/contrato.md: la tabla «Equivalencias de ID» no cumple el formato fijo de BCDD 0.6.0 y CVDD ignora lo que no entiende: corregila con el lint de BCDD (scripts/lint.mjs).
+   ```
 
 Para actualizar un journey al ID nuevo, una persona cambia los ID de `contrato.rn` y `contrato.req` y la
 clave del bloque `sello:` (el valor no cambia si el texto de la regla no cambió) y deja de ver la
@@ -697,11 +724,11 @@ Detalles de v0.1:
   pueda leer) `sellar` los muestra, sale con 1 y no escribe nada. El valor `sha256:` que hay en el
   journey se busca tal cual, aunque esté mal escrito.
 
-La cobertura vista desde el contrato la da `scripts/cobertura.mjs` de BCDD 0.5, de solo lectura: informa
+La cobertura vista desde el contrato la da `scripts/cobertura.mjs` de BCDD 0.6.0, de solo lectura: informa
 qué reglas *Acordadas* o *Vigentes* tienen un journey, cuáles no y cuáles vencieron. `cvdd lint` da la
-vista desde los journeys. Los dos tienen que coincidir en un contrato de un solo archivo. En un contrato
-dividido por módulo solo `cvdd lint` la da completa: `cobertura.mjs` lee un único contrato y no usa la
-tabla de equivalencias (sección 6.3).
+vista desde los journeys. Los dos tienen que coincidir, también en un contrato dividido por módulo:
+`cobertura.mjs` 0.6.0 lee el índice, los módulos que enlaza y la tabla de equivalencias, y resuelve los ID
+viejos igual que CVDD (sección 6.3).
 
 ## 12. Entrega por etapas
 

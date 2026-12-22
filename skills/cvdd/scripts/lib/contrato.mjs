@@ -3,8 +3,9 @@
 //   Section "Reglas del negocio": ID, Regla, Estado, Fuente, optional Ejemplo (both files, same parser).
 //   Section "Requisitos":         ID, Requisito, Estado, ..., Reglas (BCDD contract only).
 //   Section "Cambios":            cvdd/reglas.md only, read tolerantly (any lines under the heading).
-// A contract split by module (BCDD 0.5, «Proyectos grandes») is an index: no rules or requirements of its own,
-// links to the module contracts (`bcdd/<módulo>.md`) and a table of ID equivalences (ID anterior → ID nuevo).
+// A contract split by module (BCDD «Proyectos grandes») is an index: no rules or requirements of its own,
+// links to the module contracts (`bcdd/<módulo>.md`) and a table of ID equivalences (ID anterior → ID nuevo, fixed
+// format since BCDD 0.6.0).
 import { readFileSync } from 'node:fs';
 import { normalizar as norm } from './sello.mjs';
 
@@ -20,7 +21,6 @@ export class ContratoError extends Error {
 export { norm };
 
 const ID_RN = /(?:[A-Z]{2,}-)?RN-\d+/g;
-const RE_ID_CONTRATO = /^(?:[A-Z]{2,}-)?(?:RN|REQ)-\d+$/;
 const SIN_VALOR = /^[—–-]*$/;
 
 function parseFrontmatter(lineas) {
@@ -180,30 +180,56 @@ export function leerIndice(texto) {
   return modulos.length ? { modulos } : null;
 }
 
-// Table of ID equivalences of a split contract (BCDD «Proyectos grandes»: «ID anterior → ID nuevo»). BCDD does not fix
-// its heading or its other columns, so any table whose header has a column «anterior» (or «viejo», «antes») and a
-// column «nuevo» (or «ahora») counts; columns are found by name. Rows whose two cells are not contract IDs are skipped.
-// Returns a Map old ID → new ID.
+// Table of ID equivalences of a split contract, in the FIXED format of BCDD 0.6.0 (references/redaccion.md,
+// «Proyectos grandes»). Same rules as BCDD's lint.mjs (readEquivalences) and cobertura.mjs (equivalences):
+//   - the first table under the heading «Equivalencias de ID» / «ID equivalences» (any level, optional numbering,
+//     compared lowercase and without accents), outside code blocks and HTML comments;
+//   - columns «ID anterior | ID nuevo» / «Previous ID | New ID» (same comparison); no other names are accepted;
+//   - a row is usable when both cells (backticks removed) are IDs of the same kind (rule→rule, requirement→requirement)
+//     and old ≠ new; for a repeated old ID the first row wins; there is no chaining (A→B, B→C does not make A→C).
+// Returns { mapa: Map old ID → new ID, malformada }. `malformada` is true when the section exists but is not valid
+// (wrong columns, no table, a bad row or a repeated old ID): BCDD's lint reports it, CVDD only reports that it is
+// broken and keeps using the valid rows. `null` map semantics: no section → empty map, not malformed.
+const TITULOS_EQUIVALENCIAS = ['equivalencias de id', 'id equivalences'];
+const ID_REGLA = /^([A-Z]{2,5}-)?RN-\d+$/;
+const ID_REQUISITO = /^([A-Z]{2,5}-)?REQ-\d+$/;
+const sinTildes = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
 export function leerEquivalencias(texto) {
-  const lineas = lineasDe(texto);
   const mapa = new Map();
-  for (let i = 0; i < lineas.length; i++) {
-    if (!lineas[i].trim().startsWith('|') || (i > 0 && lineas[i - 1].trim().startsWith('|'))) continue;
-    let fin = i;
-    while (fin < lineas.length && lineas[fin].trim().startsWith('|')) fin++;
-    const cab = celdas(lineas[i]).map(norm);
-    const iViejo = cab.findIndex((c) => /\b(anterior|viejo|antes)\b/.test(c));
-    const iNuevo = cab.findIndex((c) => /\b(nuevo|ahora)\b/.test(c));
-    if (iViejo !== -1 && iNuevo !== -1 && iViejo !== iNuevo) {
-      for (const f of lineas.slice(i + 2, fin).map(celdas)) {
-        const viejo = (f[iViejo] ?? '').replace(/`/g, '').trim();
-        const nuevo = (f[iNuevo] ?? '').replace(/`/g, '').trim();
-        if (RE_ID_CONTRATO.test(viejo) && RE_ID_CONTRATO.test(nuevo) && viejo !== nuevo && !mapa.has(viejo)) mapa.set(viejo, nuevo);
-      }
-    }
-    i = fin - 1;
+  const ls = String(texto)
+    .replace(/^\uFEFF/, '')
+    .replace(/^---\r?\n[\s\S]*?\r?\n---/, '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .split(/\r?\n/);
+  const nivel = (l) => /^(#{1,6})\s+\S/.exec(l)?.[1].length ?? 0;
+  const en = ls.findIndex((l) => nivel(l) && TITULOS_EQUIVALENCIAS.includes(sinTildes(l.replace(/^#+\s+/, '').replace(/^\d+\.\s*/, ''))));
+  if (en < 0) return { mapa, malformada: false };
+  let fin = ls.length;
+  for (let i = en + 1; i < ls.length; i++) if (nivel(ls[i]) && nivel(ls[i]) <= nivel(ls[en])) { fin = i; break; }
+  const cuerpo = ls.slice(en + 1, fin);
+  const ini = cuerpo.findIndex((l) => /^\s*\|/.test(l));
+  const filas = [];
+  for (let i = ini; ini >= 0 && i < cuerpo.length && /^\s*\|/.test(cuerpo[i]); i++) {
+    const cs = cuerpo[i].trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+    if (!cs.every((c) => /^:?-{2,}:?$/.test(c))) filas.push(cs);
   }
-  return mapa;
+  const nombres = (filas[0] ?? []).map((h) => sinTildes(h).replace(/\s+/g, ' '));
+  const iViejo = nombres.findIndex((n) => ['id anterior', 'previous id'].includes(n));
+  const iNuevo = nombres.findIndex((n) => ['id nuevo', 'new id'].includes(n));
+  if (iViejo < 0 || iNuevo < 0 || iViejo === iNuevo) return { mapa, malformada: true };
+  let malformada = false;
+  const vistos = new Set();
+  for (const f of filas.slice(1)) {
+    const viejo = (f[iViejo] ?? '').replace(/`/g, '').trim();
+    const nuevo = (f[iNuevo] ?? '').replace(/`/g, '').trim();
+    const mismoTipo = (ID_REGLA.test(viejo) && ID_REGLA.test(nuevo)) || (ID_REQUISITO.test(viejo) && ID_REQUISITO.test(nuevo));
+    if (!mismoTipo || viejo === nuevo || vistos.has(viejo)) malformada = true;
+    vistos.add(viejo);
+    if (mismoTipo && viejo !== nuevo && !mapa.has(viejo)) mapa.set(viejo, nuevo);
+  }
+  return { mapa, malformada };
 }
 
 export function leerContrato(ruta) {

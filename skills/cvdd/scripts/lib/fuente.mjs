@@ -2,7 +2,7 @@
 // dos modos de `fuente:` en cvdd.yaml, así `lint` y `sellar` no saben de dónde salen las reglas.
 //   tipo: bcdd    → el contrato BCDD (bcdd/contrato.md): reglas, requisitos, versión y estado. Si BCDD lo dividió por
 //                   módulo, el contrato es un índice: las reglas y requisitos salen de los módulos que enlaza y su tabla
-//                   de equivalencias (ID anterior → ID nuevo) permite resolver los ID viejos de un journey.
+//                   de equivalencias (ID anterior → ID nuevo, formato fijo de BCDD 0.6.0) permite resolver los ID viejos de un journey.
 //   tipo: propia  → cvdd/reglas.md: las mismas reglas (misma tabla), versión, sin requisitos ni estado.
 // El sello no vive acá: sigue en sello.mjs y vale igual para los dos modos.
 import { readFileSync } from 'node:fs';
@@ -66,6 +66,7 @@ function desdeContrato(texto, ruta, modulos) {
   const c = modulos
     ? { ...parseEncabezado(texto), rn: modulos.flatMap((m) => m.rn), req: modulos.flatMap((m) => m.req) }
     : parseContrato(texto);
+  const { mapa: equivalencias, malformada } = leerEquivalencias(texto);
   return {
     modo: 'bcdd',
     ruta,
@@ -77,9 +78,10 @@ function desdeContrato(texto, ruta, modulos) {
     rn: c.rn,
     requisitos: new Map(c.req.map((q) => [q.id, q])),
     req: c.req,
-    equivalencias: leerEquivalencias(texto),
+    equivalencias,
     cambios: null,
-    problemas: [],
+    // BCDD 0.6.0 fija el formato de la tabla y su lint la valida: acá solo se avisa que está rota y se usan las filas válidas.
+    problemas: malformada ? [{ archivo: ruta, mensaje: 'la tabla «Equivalencias de ID» no cumple el formato fijo de BCDD 0.6.0 y CVDD ignora lo que no entiende: corregila con el lint de BCDD (scripts/lint.mjs)' }] : [],
   };
 }
 

@@ -162,8 +162,9 @@ export function lintProyecto(raiz) {
   // Cobertura vista desde los journeys: RN acordada sin journey ni motivo. Con contrato BCDD solo cuentan las RN
   // con pantalla (en un REQ activo); en modo propio no hay REQ que lo diga, así que cuentan todas las acordadas.
   // El motivo de «sin_mision» escrito con el ID anterior a la división sigue valiendo para el ID nuevo.
+  // Igual que BCDD: solo vale si el ID viejo ya no está en el contrato y la tabla (sin encadenar) lo pasa a este.
   const conMotivo = (rn) => Object.hasOwn(config.sin_mision, rn)
-    || [...fuente.equivalencias].some(([viejo, nuevo]) => nuevo === rn && Object.hasOwn(config.sin_mision, viejo));
+    || Object.keys(config.sin_mision).some((viejo) => resolverRegla(fuente, viejo)?.nuevo === rn);
   const conPantalla = new Set(fuente.req.filter((q) => REQ_ACTIVOS.includes(norm(q.estado))).flatMap((q) => q.reglas));
   for (const r of fuente.rn) {
     const estadoRn = norm(r.estado);
