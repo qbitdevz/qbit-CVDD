@@ -1,0 +1,204 @@
+// Misión en un navegador real (docs/cvdd.md §7, §8.1): la demo compilada con CVDD_MODO=validacion para staging, con el
+// espacio efímero creado por la siembra de la demo a través de la guarda de producción (modo Misión de la skill).
+import { test, expect } from '@playwright/test';
+import { levantarDemo, sesionDeMision } from './demo.mjs';
+import { escribir, journeyYaml, limpiar, reemplazar } from './helpers.mjs';
+
+const demos = [];
+test.afterAll(async () => {
+  for (const d of demos.splice(0)) await d.cerrar();
+  limpiar();
+});
+
+const ancla = (page, id) => page.locator(`[data-cvdd-id="${id}"]`);
+const panel = (page) => page.locator('[data-cvdd-ui="panel"]');
+const resultadoDe = (page) => page.waitForFunction(() => window.cvdd.ultimoResultado).then(() => page.evaluate(() => window.cvdd.ultimoResultado));
+
+// Los cuatro pasos de J-01 como los haría la persona.
+async function hacerLosPasos(page, { comprador = 'Almacén Sur' } = {}) {
+  await ancla(page, 'btn-nuevo-pedido').click();
+  await ancla(page, 'sel-comprador').selectOption(comprador);
+  await ancla(page, 'sel-producto').selectOption('Harina 000 x 25 kg');
+  await ancla(page, 'btn-enviar-pedido').click();
+}
+
+async function nuevaMision(opciones = {}) {
+  const demo = await levantarDemo(opciones);
+  demos.push(demo);
+  return { demo, sesion: await sesionDeMision(demo) };
+}
+
+test.describe('con la demo correcta', () => {
+  let demo;
+  test.beforeAll(async () => { demo = await levantarDemo({ build: 'build-demo' }); demos.push(demo); });
+
+  test('el cliente aprueba: los pasos guiados, la comprobación automática y el resultado «aprobada» con su cita', async ({ page }) => {
+    const sesion = await sesionDeMision(demo);
+    await page.goto(sesion.url);
+    const popover = page.locator('.driver-popover');
+    await expect(popover).toContainText('Paso 1 de 4');
+    await expect(popover).toContainText('Tocá «Nuevo pedido» para empezar.');
+    await ancla(page, 'btn-nuevo-pedido').click();
+    await expect(popover).toContainText('Paso 2 de 4');
+    await ancla(page, 'sel-comprador').selectOption('Almacén Sur');
+    await expect(popover).toContainText('Paso 3 de 4');
+    await ancla(page, 'sel-producto').selectOption('Harina 000 x 25 kg');
+    await expect(popover).toContainText('Paso 4 de 4');
+    await ancla(page, 'btn-enviar-pedido').click();
+
+    // La comprobación se hizo sola; como cumple, la persona decide.
+    await expect(panel(page)).toContainText('¿Es lo que esperabas?');
+    await expect(panel(page)).toContainText('El pedido queda esperando la aprobación del encargado y no llega al depósito.');
+    await expect(page.locator('[data-cvdd-ui="aprobar"]')).toBeVisible();
+    await expect(page.locator('[data-cvdd-ui="no-es-lo-que-quiero"]')).toBeVisible();
+    expect(await page.evaluate(() => window.cvdd.ultimoResultado)).toBeNull();
+
+    await page.locator('[data-cvdd-ui="cita"]').fill('  Todo bien, así lo hablamos.  ');
+    await page.locator('[data-cvdd-ui="aprobar"]').click();
+    await expect(panel(page)).toContainText('Gracias, ya quedó registrado.');
+
+    const r = await resultadoDe(page);
+    expect(r).toMatchObject({
+      cvdd: 1, modo: 'mision', journey: 'J-01', resultado: 'aprobada', cita: 'Todo bien, así lo hablamos.',
+      contrato: { version: 2, req: 'REQ-03', rn: ['RN-02'] }, build: 'build-demo', errores: 0, friccion: [],
+    });
+    expect(r.comprobacion.map(({ ancla: a, tipo, ok }) => [a, tipo, ok])).toEqual([['estado-pedido', 'contiene', true], ['lista-deposito', 'no_contiene', true]]);
+    expect(r.pasos.map((p) => p.ancla)).toEqual(['btn-nuevo-pedido', 'sel-comprador', 'sel-producto', 'btn-enviar-pedido']);
+    expect(r.duracion_s).toBeGreaterThanOrEqual(0);
+    expect(new Date(r.fin) >= new Date(r.inicio)).toBe(true);
+
+    // Al terminar, el espacio efímero se descarta.
+    expect((await fetch(`${demo.url}/api/tenants/${sesion.tenant}`)).status).toBe(200);
+    expect((await sesion.descartar()).descartados).toBe(1);
+    expect((await fetch(`${demo.url}/api/tenants/${sesion.tenant}`)).status).toBe(404);
+  });
+
+  test('el cliente dice «no es lo que quiero»: el resultado lleva su cita textual', async ({ page }) => {
+    const sesion = await sesionDeMision(demo);
+    await page.goto(sesion.url);
+    await hacerLosPasos(page);
+    await page.locator('[data-cvdd-ui="cita"]').fill('Está bien que frene, pero si supera el límite por menos de $5.000 quiero que pase igual.');
+    await page.locator('[data-cvdd-ui="no-es-lo-que-quiero"]').click();
+    const r = await resultadoDe(page);
+    expect(r.resultado).toBe('no_es_lo_que_quiero');
+    expect(r.cita).toBe('Está bien que frene, pero si supera el límite por menos de $5.000 quiero que pase igual.');
+    expect(r.comprobacion.every((c) => c.ok)).toBe(true);
+    await sesion.descartar();
+  });
+
+  test('la cita es opcional: sin escribir nada queda en null', async ({ page }) => {
+    const sesion = await sesionDeMision(demo);
+    await page.goto(sesion.url);
+    await hacerLosPasos(page);
+    await page.locator('[data-cvdd-ui="aprobar"]').click();
+    const r = await resultadoDe(page);
+    expect([r.resultado, r.cita]).toEqual(['aprobada', null]);
+    await sesion.descartar();
+  });
+
+  test('cerrar la guía antes del final no es un resultado: se avisa el abandono y no queda ningún panel', async ({ page }) => {
+    const sesion = await sesionDeMision(demo);
+    await page.goto(sesion.url);
+    const abandono = page.evaluate(() => new Promise((ok) => window.addEventListener('cvdd:abandono', (e) => ok(e.detail), { once: true })));
+    await ancla(page, 'btn-nuevo-pedido').click();
+    await page.locator('.driver-popover-close-btn').click();
+    const info = await abandono;
+    expect(info).toMatchObject({ modo: 'mision', journey: 'J-01' });
+    expect(info.pasos.map((p) => p.ancla)).toEqual(['btn-nuevo-pedido']);
+    await expect(panel(page)).toHaveCount(0);
+    expect(await page.evaluate(() => window.cvdd.ultimoResultado)).toBeNull();
+    await sesion.descartar();
+  });
+
+  test('con `cvdd-modo=ayuda` el mismo build abre el tour (sin comprobar ni pedir decisión)', async ({ page }) => {
+    const sesion = await sesionDeMision(demo);
+    await page.goto(`${sesion.url}&cvdd-modo=ayuda`);
+    await expect(page.locator('.driver-popover')).toContainText('Paso 1 de 4');
+    await hacerLosPasos(page);
+    await expect(page.locator('.driver-popover')).toContainText('Esto es lo que tenías que ver');
+    await expect(page.locator('[data-cvdd-ui]')).toHaveCount(0);
+    await sesion.descartar();
+  });
+
+  test('el build de validacion trae la API de misión y la de tour', async ({ page }) => {
+    await page.goto(`${demo.url}/`);
+    expect(await page.evaluate(() => [window.cvdd.modo, window.cvdd.build, typeof window.cvdd.iniciarMision, typeof window.cvdd.iniciarTour])).toEqual(['validacion', 'build-demo', 'function', 'function']);
+  });
+});
+
+test('con RN-02 rota la misión termina sola en «no cumple», sin pedirle nada a la persona', async ({ page }) => {
+  const { demo, sesion } = await nuevaMision({ roto: true });
+  await page.goto(sesion.url);
+  await hacerLosPasos(page);
+  // No aparece la pregunta: el resultado sale de la comprobación.
+  await expect(panel(page)).toContainText('Encontramos una diferencia');
+  await expect(page.locator('[data-cvdd-ui="aprobar"]')).toHaveCount(0);
+  await expect(page.locator('[data-cvdd-ui="no-es-lo-que-quiero"]')).toHaveCount(0);
+  await expect(panel(page)).toContainText('Enviado al depósito');
+  const r = await resultadoDe(page);
+  expect(r.resultado).toBe('no_cumple');
+  expect(r.cita).toBeNull();
+  expect(r.comprobacion.map((c) => [c.ancla, c.tipo, c.ok])).toEqual([['estado-pedido', 'contiene', false], ['lista-deposito', 'no_contiene', false]]);
+  expect(r.comprobacion[0].visto).toBe('Enviado al depósito');
+  expect(r.comprobacion[1].visto).toContain('Almacén Sur');
+  expect(r.contrato).toEqual({ version: 2, req: 'REQ-03', rn: ['RN-02'] });
+  await page.locator('[data-cvdd-ui="cerrar"]').click();
+  await expect(panel(page)).toHaveCount(0);
+  await sesion.descartar();
+  expect((await fetch(`${demo.url}/api/tenants/${sesion.tenant}`)).status).toBe(404);
+});
+
+test('un cambio que no es el valor del paso no avanza, se avisa y cuenta como error; al pasarse de los tolerados queda la fricción', async ({ page }) => {
+  const { sesion } = await nuevaMision({
+    mutar: (dir) => reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', 'comprador: { nombre: "Almacén Sur", credito_disponible: 50000 }', 'comprador: [{ nombre: "Almacén Sur", credito_disponible: 50000 }, { nombre: "Kiosco Centro", credito_disponible: 200000 }]'),
+  });
+  await page.goto(sesion.url);
+  const popover = page.locator('.driver-popover');
+  await ancla(page, 'btn-nuevo-pedido').click();
+  await ancla(page, 'sel-comprador').selectOption('Kiosco Centro'); // error 1: tolerado
+  await expect(popover).toContainText('Paso 2 de 4');
+  await expect(popover).toContainText('Todavía no es lo que pide el paso. Elegí «Almacén Sur».');
+  await ancla(page, 'sel-comprador').selectOption({ label: 'Elegí un comprador' }); // error 2: se pasa (J-01 tolera 1)
+  await expect(popover).toContainText('Paso 2 de 4');
+  await ancla(page, 'sel-comprador').selectOption('Almacén Sur'); // el valor del paso: sigue
+  await expect(popover).toContainText('Paso 3 de 4');
+  await ancla(page, 'sel-producto').selectOption('Harina 000 x 25 kg');
+  await ancla(page, 'btn-enviar-pedido').click();
+  await page.locator('[data-cvdd-ui="aprobar"]').click();
+  const r = await resultadoDe(page);
+  expect(r.errores).toBe(2);
+  expect(r.friccion).toEqual([{ tipo: 'errores', limite: 1, real: 2 }]);
+  expect(r.resultado).toBe('aprobada');
+  await sesion.descartar();
+});
+
+test('un límite de tiempo del journey que se pasa deja la fricción en el resultado, sin cortar la misión', async ({ page }) => {
+  const { sesion } = await nuevaMision({
+    mutar: (dir) => reemplazar(dir, 'cvdd/journeys/vendedor/J-01.yaml', 'tiempo_maximo_s: 90', 'tiempo_maximo_s: 1'),
+  });
+  await page.goto(sesion.url);
+  const friccion = page.evaluate(() => new Promise((ok) => window.addEventListener('cvdd:friccion', (e) => ok(e.detail), { once: true })));
+  await ancla(page, 'btn-nuevo-pedido').click();
+  expect(await friccion).toEqual([{ tipo: 'tiempo', limite: 1, real: expect.any(Number) }]);
+  await ancla(page, 'sel-comprador').selectOption('Almacén Sur');
+  await ancla(page, 'sel-producto').selectOption('Harina 000 x 25 kg');
+  await ancla(page, 'btn-enviar-pedido').click();
+  await page.locator('[data-cvdd-ui="aprobar"]').click();
+  const r = await resultadoDe(page);
+  expect(r.resultado).toBe('aprobada');
+  expect(r.friccion).toHaveLength(1);
+  expect(r.friccion[0]).toMatchObject({ tipo: 'tiempo', limite: 1 });
+  await sesion.descartar();
+});
+
+test('un journey solo de ayuda no se puede iniciar como misión, y un id que no existe tampoco', async ({ page }) => {
+  const { demo, sesion } = await nuevaMision({
+    mutar: (dir) => escribir(dir, 'cvdd/journeys/vendedor/J-02.yaml', journeyYaml({ id: 'J-02', modos: ['ayuda'] })),
+  });
+  await page.goto(`${demo.url}/`);
+  const probar = (id) => page.evaluate((j) => { try { window.cvdd.iniciarMision(j); return 'sin error'; } catch (e) { return e.message; } }, id);
+  expect(await probar('J-02')).toBe('El journey J-02 no tiene modo «mision»: no se puede hacer como misión.');
+  expect(await probar('J-99')).toBe('CVDD: no hay un journey «J-99» para este build.');
+  await expect(panel(page)).toHaveCount(0);
+  await sesion.descartar();
+});
