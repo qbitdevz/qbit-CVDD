@@ -21,7 +21,8 @@ const NOMBRES = {
 
 // Devuelve { fuente } o, si no se puede usar, { problema: { archivo, mensaje } } (mensaje sin punto final).
 // `fuente`: { modo, ruta, en, version, estado, borrador, reglas: Map, rn: [], requisitos: Map, req: [], equivalencias: Map,
-//   cambios, problemas }  (`equivalencias`: ID anterior → ID nuevo de la tabla de BCDD; vacío en modo propia.)
+//   cambios, problemas, archivos }  (`equivalencias`: ID anterior → ID nuevo de la tabla de BCDD; vacío en modo propia.
+//   `archivos`: [{ ruta, texto, indice }] lo que se leyó —el contrato, y los módulos si está dividido—, para leer sus Cambios.)
 // (`cambios`: líneas de «## Cambios» en modo propia, null en bcdd o si falta la sección.)
 // `problemas` son errores del archivo que no impiden revisar los journeys: { archivo, mensaje }.
 export function cargarFuente(raiz, config) {
@@ -34,9 +35,10 @@ export function cargarFuente(raiz, config) {
     return { problema: { archivo: RUTA_CONFIG, mensaje: `no pude leer ${nombre.leer} ${ruta}` } };
   }
   try {
-    if (tipo !== 'bcdd') return { fuente: desdeReglas(texto, ruta) };
+    if (tipo !== 'bcdd') return { fuente: { ...desdeReglas(texto, ruta), archivos: [{ ruta, texto, indice: false }] } };
     const indice = leerIndice(texto);
     const modulos = [];
+    const archivos = [{ ruta, texto, indice: Boolean(indice) }];
     for (const modulo of indice?.modulos ?? []) {
       const rutaModulo = posix.join(posix.dirname(ruta), modulo);
       let textoModulo;
@@ -49,12 +51,13 @@ export function cargarFuente(raiz, config) {
       if (parseEncabezado(textoModulo).bcdd !== 1) continue;
       try {
         modulos.push(parseContrato(textoModulo));
+        archivos.push({ ruta: rutaModulo, texto: textoModulo, indice: false });
       } catch (e) {
         if (e instanceof ContratoError) return { problema: { archivo: rutaModulo, mensaje: e.message } };
         throw e;
       }
     }
-    return { fuente: desdeContrato(texto, ruta, indice ? modulos : null) };
+    return { fuente: { ...desdeContrato(texto, ruta, indice ? modulos : null), archivos } };
   } catch (e) {
     if (!(e instanceof ContratoError)) throw e;
     return { problema: { archivo: ruta, mensaje: e.message } };
