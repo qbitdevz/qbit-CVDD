@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Modo Misión de la skill CVDD (docs/cvdd.md §11.1): «prepara el entorno, la lista de misiones y el mensaje».
 //   mision.mjs preparar [carpeta] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
-//   mision.mjs sesion   [carpeta] [--journey J-NN]... [--max-horas H] [las mismas opciones]
+//   mision.mjs sesion   [carpeta] [--journey J-NN]... [--max-horas H] [--receptor-host H] [--receptor-puerto P] [las mismas opciones]
+//   mision.mjs registrar <archivo> [carpeta] [--corridas CARPETA]
 // `preparar` no cambia nada: corre el lint, comprueba el entorno (nunca producción, §7.2) y la regla de publicación
 // (§7.1: solo se ofrece la misión cuyo journey pasó en modo `test` sobre el mismo build, y mientras el contrato BCDD
 // no esté en `borrador`) y arma el mensaje.
@@ -16,6 +17,15 @@
 // una señal. La sesión tiene un tiempo máximo (4 h; `--max-horas` o CVDD_SESION_MAX_H): al vencer descarta todo y sale
 // con 0. Si la salida estándar se cierra (EPIPE), también después de los enlaces, descarta todo y sale con 1, sin traza.
 // Sale con 0 si todo bien, 1 si no hay nada que ofrecer o algo falló, 2 por uso incorrecto. Sin dependencias.
+//
+// v0.3, el resultado de la misión (docs/cvdd.md §7.2, §8): `sesion` abre además un receptor HTTP local (solo módulos de Node)
+// en el host y puerto que imprime, y cada enlace lleva en el fragmento la clave de la sesión, la dirección del receptor y el
+// espacio de esa misión: el navegador POSTea el resultado ahí. Por si el receptor no se alcanza, el navegador siempre ofrece
+// «Descargar resultado» (un JSON) que se ingresa con
+//   mision.mjs registrar <archivo> [carpeta] [--corridas CARPETA]
+// Las dos entradas pasan por la misma función, `registrarResultado` (lib/registrar.mjs): escribe la evidencia, el feedback o
+// el reporte «no cumple» en cvdd/ (nunca sobrescribe, nunca toca bcdd/) y propone —sin darlo— el paso en BCDD.
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +34,8 @@ import { idBuild, validarIdBuild } from './bundle/build-id.mjs';
 import { cargarFuente } from './lib/fuente.mjs';
 import { cargarConfig, cargarJourneys, RE_ID_JOURNEY } from './lib/journey.mjs';
 import { lintProyecto } from './lib/lint.mjs';
+import { crearReceptor, esHostComodin, MAX_BYTES_PREDETERMINADO } from './lib/receptor.mjs';
+import { formatearRegistro, registrarResultado } from './lib/registrar.mjs';
 import { dirCorridas, verificarPublicacion } from './playwright/publicacion.mjs';
 import { cargarAdaptador, verificarNoProduccion } from './playwright/siembra.mjs';
 import { accesoAbsoluto, urlInicio } from './playwright/traducir.mjs';
@@ -116,6 +128,14 @@ export function mensajeCliente(misiones, enlaces = new Map()) {
     '',
     ...misiones.map((m) => `  · ${m.titulo}: ${enlaces.get(m.id) ?? '{enlace de la sesión}'}`),
   ].join('\n');
+}
+
+// El enlace del cliente con lo que el navegador necesita para entregar el resultado: la dirección del receptor, la clave de la
+// sesión y el espacio de esa misión. Va en el fragmento (#…): el servidor del entorno nunca lo recibe ni lo registra.
+export function enlaceConReceptor(url, { receptor, token, espacio }) {
+  const u = new URL(url);
+  u.hash = new URLSearchParams({ 'cvdd-receptor': receptor, 'cvdd-token': token, 'cvdd-espacio': String(espacio) }).toString();
+  return u.href;
 }
 
 // `enlaces`: Map id → URL, cuando ya hay sesión; si no, el mensaje lleva el lugar del enlace.
@@ -268,7 +288,12 @@ export async function abrirSesion({ raiz, env = process.env, ids, cargar = carga
 const SENALES = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const USO = `Uso:
   mision.mjs preparar [carpeta] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
-  mision.mjs sesion [carpeta] [--journey J-NN]... [--max-horas H] [--max-segundos-crear S] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
+  mision.mjs sesion [carpeta] [--journey J-NN]... [--max-horas H] [--max-segundos-crear S] [--receptor-host H] [--receptor-puerto P] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
+  mision.mjs registrar <archivo> [carpeta] [--corridas CARPETA]
+  --receptor-host H, --receptor-puerto P: dónde escucha el receptor de resultados de la sesión (127.0.0.1 y un puerto libre si no
+    se dice). Tiene que ser una dirección concreta (no 0.0.0.0 ni ::): el enlace de cada misión la lleva.
+  registrar: ingresa el resultado que el navegador dejó descargar («Descargar resultado») con las mismas validaciones que el
+    receptor: escribe la evidencia, el feedback o el reporte «no cumple» en cvdd/ y propone el paso en BCDD, sin darlo.
   --max-horas H: tiempo máximo de la sesión, en horas (4 si no se dice; también CVDD_SESION_MAX_H). Puede llevar decimales.
   --max-segundos-crear S: tiempo máximo de cada creación de un espacio de prueba, en segundos (120 si no se dice; también
     CVDD_CREAR_MAX_S). Puede llevar decimales; mínimo 0.001. Pasado ese tiempo se deja de esperar esa creación, se descarta lo ya creado y se sale con 1.
@@ -324,11 +349,11 @@ const escribirSalida = (texto) => new Promise((ok) => {
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 const descartaron = (n) => `se ${n === 1 ? 'descartó' : 'descartaron'} ${plural(n, 'espacio', 'espacios')} de prueba`;
 
-function leerArgumentos(args) {
+function leerArgumentos(args, maxPosicionales = 1) {
   const opciones = {};
   const ids = [];
   const posicionales = [];
-  const conValor = { '--entorno': 'entorno', '--build': 'build', '--dist': 'dist', '--corridas': 'corridas', '--max-horas': 'maxHoras', '--max-segundos-crear': 'maxSegundosCrear', '--journey': null };
+  const conValor = { '--entorno': 'entorno', '--build': 'build', '--dist': 'dist', '--corridas': 'corridas', '--max-horas': 'maxHoras', '--max-segundos-crear': 'maxSegundosCrear', '--receptor-host': 'receptorHost', '--receptor-puerto': 'receptorPuerto', '--journey': null };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a.startsWith('--')) {
@@ -340,8 +365,42 @@ function leerArgumentos(args) {
       } else opciones[conValor[a]] = valor;
     } else posicionales.push(a);
   }
-  if (posicionales.length > 1) return null;
-  return { opciones, ids, carpeta: posicionales[0] };
+  if (posicionales.length > maxPosicionales) return null;
+  return { opciones, ids, carpeta: posicionales[0], posicionales };
+}
+
+// `mision.mjs registrar <archivo> [carpeta] [--corridas CARPETA]`: el resultado que el navegador dejó descargar. Pasa por la misma
+// `registrarResultado` que el receptor de la sesión, sin la oferta de una sesión: se comprueba contra la corrida en modo test.
+function registrarDesdeArchivo(args, uso) {
+  const a = leerArgumentos(args, 2);
+  if (!a || a.ids.length || a.posicionales.length < 1 || Object.keys(a.opciones).some((k) => k !== 'corridas')) return uso();
+  const [archivo, carpeta] = a.posicionales;
+  const raiz = resolve(carpeta ?? process.cwd());
+  if (!existsSync(raiz) || !statSync(raiz).isDirectory()) return uso(`No existe la carpeta ${carpeta}.`);
+  const falla = (motivo) => {
+    process.stderr.write(`✖ No se registró nada: ${motivo}\n`);
+    return 1;
+  };
+  const ruta = resolve(archivo);
+  let texto;
+  try {
+    const st = statSync(ruta);
+    if (!st.isFile()) return falla(`${ruta} no es un archivo.`);
+    if (st.size > MAX_BYTES_PREDETERMINADO) return falla(`${ruta} tiene más de ${MAX_BYTES_PREDETERMINADO} bytes: no es un resultado de CVDD.`);
+    texto = readFileSync(ruta, 'utf8');
+  } catch {
+    return falla(`no se pudo leer ${ruta}.`);
+  }
+  let resultado;
+  try {
+    resultado = JSON.parse(texto);
+  } catch {
+    return falla(`${ruta} no es JSON válido.`);
+  }
+  const r = registrarResultado({ raiz, resultado, env: process.env, corridas: a.opciones.corridas });
+  if (!r.ok) return falla(r.motivo);
+  process.stdout.write(formatearRegistro(r));
+  return 0;
 }
 
 async function principal(argv) {
@@ -354,13 +413,15 @@ async function principal(argv) {
     process.stdout.write(USO);
     return 0;
   }
-  if (cmd !== 'preparar' && cmd !== 'sesion') return uso(cmd === undefined ? '' : `Comando desconocido: «${cmd}».`);
+  if (cmd !== 'preparar' && cmd !== 'sesion' && cmd !== 'registrar') return uso(cmd === undefined ? '' : `Comando desconocido: «${cmd}».`);
+  if (cmd === 'registrar') return registrarDesdeArchivo(resto, uso);
   const a = leerArgumentos(resto);
-  if (!a || (cmd === 'preparar' && (a.ids.length || a.opciones.maxHoras !== undefined || a.opciones.maxSegundosCrear !== undefined))) return uso();
+  const soloDeSesion = ['maxHoras', 'maxSegundosCrear', 'receptorHost', 'receptorPuerto'];
+  if (!a || (cmd === 'preparar' && (a.ids.length || soloDeSesion.some((k) => a.opciones[k] !== undefined)))) return uso();
   const raiz = resolve(a.carpeta ?? process.cwd());
   if (!existsSync(raiz) || !statSync(raiz).isDirectory()) return uso(`No existe la carpeta ${a.carpeta}.`);
 
-  const { maxHoras: maxHorasDada, maxSegundosCrear: maxCrearDada, ...opciones } = a.opciones;
+  const { maxHoras: maxHorasDada, maxSegundosCrear: maxCrearDada, receptorHost: hostDado, receptorPuerto: puertoDado, ...opciones } = a.opciones;
   if (cmd === 'preparar') {
     try {
       const p = await prepararMisiones({ raiz, ...opciones });
@@ -380,7 +441,38 @@ async function principal(argv) {
   } catch (e) {
     return uso(e.message);
   }
+  if (hostDado !== undefined && (esHostComodin(hostDado) || /\s/.test(hostDado))) {
+    return uso(`--receptor-host «${hostDado}» no es válido: tiene que ser una dirección concreta (por ejemplo 127.0.0.1), no 0.0.0.0 ni ::: el enlace de cada misión la lleva.`);
+  }
+  if (puertoDado !== undefined && !(/^\d{1,5}$/.test(puertoDado) && Number(puertoDado) <= 65535)) {
+    return uso(`--receptor-puerto «${puertoDado}» no es válido: tiene que ser un puerto de 0 a 65535 (0 busca uno libre).`);
+  }
 
+  // El receptor de resultados (v0.3): la clave es de esta sesión y se pierde con ella; el receptor se abre antes de sembrar
+  // porque su dirección va en el enlace de cada misión, y se cierra al terminar la sesión pase lo que pase.
+  const token = randomBytes(24).toString('base64url');
+  const receptor = crearReceptor({
+    token,
+    origenes: [],
+    registrar: (resultado, oferta) => registrarResultado({ raiz, resultado, oferta, env: process.env }),
+    alRegistrar: (r) => { escribirSalida(`\n${formatearRegistro(r)}`); },
+  });
+  let direccion;
+  try {
+    direccion = await receptor.iniciar({ host: hostDado ?? '127.0.0.1', puerto: puertoDado === undefined ? 0 : Number(puertoDado) });
+  } catch (e) {
+    process.stderr.write(`${e.message}\n`);
+    return 1;
+  }
+  try {
+    return await sesionEnCurso({ raiz, a, opciones, maxHoras, maxCrear, receptor, direccion, token });
+  } finally {
+    await receptor.cerrar();
+  }
+}
+
+// La sesión con el receptor ya abierto: siembra, entrega los enlaces, espera el final y descarta.
+async function sesionEnCurso({ a, opciones, raiz, maxHoras, maxCrear, receptor, direccion, token }) {
   // Las señales se atienden desde antes de crear el primer espacio, y siguen atendidas hasta salir. Fases:
   //   sembrando   · SIGTERM y SIGHUP abandonan al instante: dejan de esperar la creación en curso (`crear` puede estar
   //                 colgado), descartan lo ya creado y salen. SIGINT pide parar: se espera a que termine la creación en
@@ -441,7 +533,16 @@ async function principal(argv) {
     return 1;
   }
   fase = 'sesion';
-  process.stdout.write(formatearPreparacion(sesion.preparacion, new Map(sesion.enlaces.map((e) => [e.id, e.url]))));
+  // Lo que se ofreció (build y huella de cada misión) y el origen del entorno: con eso el receptor acepta o no un resultado.
+  const huellas = new Map(sesion.preparacion.misiones.map((m) => [m.id, m.huella]));
+  receptor.habilitar(
+    sesion.enlaces.map((e) => ({ id: e.id, espacio: e.espacio, build: sesion.preparacion.build, huella: huellas.get(e.id) })),
+    { origenes: [sesion.preparacion.entorno, ...sesion.enlaces.map((e) => e.url)] },
+  );
+  const conClave = new Map(sesion.enlaces.map((e) => [e.id, enlaceConReceptor(e.url, { receptor: direccion.url, token, espacio: e.espacio })]));
+  process.stdout.write(formatearPreparacion(sesion.preparacion, conClave));
+  process.stdout.write(`\nReceptor de resultados: ${direccion.url} (solo acepta el resultado de estas misiones, con la clave de esta sesión; los enlaces la llevan).\n`);
+  process.stdout.write('Si el navegador no lo alcanza, ofrece «Descargar resultado»: se registra con «mision.mjs registrar <archivo> [carpeta]».\n');
   process.stdout.write('\nApretá Enter para descartar los espacios de prueba (o Ctrl+C).\n');
   process.stdout.write(`La sesión se cierra sola a las ${maxHoras} h (--max-horas o CVDD_SESION_MAX_H).\n`);
   const esTerminal = process.stdin.isTTY === true;
@@ -459,6 +560,7 @@ async function principal(argv) {
     process.stdin.resume();
   });
   fase = 'descartando';
+  await receptor.cerrar();
   if (vencida) process.stdout.write(`Pasó el tiempo máximo de la sesión (${maxHoras} h): se descartan los espacios de prueba.\n`);
   const { descartados, errores } = await sesion.descartar();
   // Si quien lee la salida se fue después de los enlaces, esta escritura es la que falla (EPIPE): se espera su resultado.
