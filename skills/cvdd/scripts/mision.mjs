@@ -25,9 +25,10 @@
 //   mision.mjs registrar <archivo> [carpeta] [--corridas CARPETA]
 // Las dos entradas pasan por la misma función, `registrarResultado` (lib/registrar.mjs): escribe la evidencia, el feedback o
 // el reporte «no cumple» en cvdd/ (nunca sobrescribe, nunca toca bcdd/) y propone —sin darlo— el paso en BCDD. Un resultado se
-// registra una sola vez (también entre el receptor y `registrar`), no puede ser anterior a la sesión, y su entorno tiene que ser
+// registra una sola vez (también entre el receptor y `registrar`: misma misión, persona y fecha al minuto), no puede haber empezado ni estar
+// fechado antes de la sesión, la persona no puede traer `|` ni `·`, y su entorno tiene que ser
 // uno donde se permite validacion y, con `--dist`, el del build que se ofreció. El receptor escucha solo en una IP concreta o
-// localhost (`--receptor-host`): una dirección no especificada, escrita como se escriba, es uso incorrecto (2).
+// localhost (`--receptor-host`): una dirección no especificada (escrita como se escriba), la difusión o la multidifusión es uso incorrecto (2).
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -35,7 +36,7 @@ import { fileURLToPath } from 'node:url';
 import { construirJourneys } from './bundle/bundle.mjs';
 import { idBuild, validarIdBuild } from './bundle/build-id.mjs';
 import { cargarFuente } from './lib/fuente.mjs';
-import { cargarConfig, cargarJourneys, RE_ID_JOURNEY } from './lib/journey.mjs';
+import { cargarConfig, cargarJourneys, normalizarEntorno, RE_ID_JOURNEY } from './lib/journey.mjs';
 import { lintProyecto } from './lib/lint.mjs';
 import { crearReceptor, MAX_BYTES_PREDETERMINADO, validarHostReceptor } from './lib/receptor.mjs';
 import { formatearRegistro, registrarResultado } from './lib/registrar.mjs';
@@ -90,7 +91,7 @@ export async function prepararMisiones({ raiz, env = process.env, entorno, build
       const m = JSON.parse(readFileSync(resolve(dist, 'cvdd', 'misiones.json'), 'utf8'));
       if (m?.cvdd !== 1 || !Array.isArray(m.journeys)) throw new Error('formato');
       idDelBuild = m.build ?? null;
-      entornoBuild = typeof m.entorno === 'string' && m.entorno.trim() !== '' ? m.entorno.trim().normalize('NFC').toLowerCase() : null;
+      entornoBuild = normalizarEntorno(m.entorno) || null;
       huellas = new Map(m.journeys.map((j) => [j.id, j.huella]));
     } catch {
       errores.push(`no se pudo leer cvdd/misiones.json en ${resolve(dist)}: ¿es un build de validacion?`);
@@ -299,7 +300,8 @@ const USO = `Uso:
   mision.mjs sesion [carpeta] [--journey J-NN]... [--max-horas H] [--max-segundos-crear S] [--receptor-host H] [--receptor-puerto P] [--entorno URL] [--build ID] [--dist CARPETA] [--corridas CARPETA]
   mision.mjs registrar <archivo> [carpeta] [--corridas CARPETA]
   --receptor-host H, --receptor-puerto P: dónde escucha el receptor de resultados de la sesión (127.0.0.1 y un puerto libre si no
-    se dice). H tiene que ser una dirección IP concreta (no 0.0.0.0, ni 0.0.0.0/8, ni ::, escritos como se escriban) o localhost: el
+    se dice). H tiene que ser una dirección IP concreta (no 0.0.0.0, ni 0.0.0.0/8, ni ::, escritos como se escriban, ni la difusión 255.255.255.255 ni
+    la multidifusión 224.0.0.0/4 y ff00::/8) o localhost: el
     enlace de cada misión la lleva y un nombre de host no se resuelve.
   registrar: ingresa el resultado que el navegador dejó descargar («Descargar resultado») con las mismas validaciones que el
     receptor: escribe la evidencia, el feedback o el reporte «no cumple» en cvdd/ y propone el paso en BCDD, sin darlo.

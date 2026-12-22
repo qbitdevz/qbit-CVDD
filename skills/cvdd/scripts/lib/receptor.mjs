@@ -5,9 +5,11 @@
 //   · la clave de la sesión (al azar, una por sesión, en el fragmento del enlace) es obligatoria: 401 sin ella;
 //   · CORS solo para el origen del entorno de las misiones: otro `Origin` es 403 y sin cabeceras CORS (el preflight también);
 //   · el `Host` tiene que ser el del receptor (contra DNS rebinding);
-//   · escucha solo en una dirección concreta: una IP (no 0.0.0.0, ni 0.0.0.0/8, ni ::, en ninguna escritura) o `localhost`; y
-//     después de abrir comprueba que la dirección real no sea la no especificada;
-//   · solo las misiones y los espacios de prueba de esta sesión (403), una sola vez cada resultado (409) y hasta 5 por misión
+//   · escucha solo en una dirección concreta: una IP (no 0.0.0.0, ni 0.0.0.0/8, ni ::, en ninguna escritura; tampoco la difusión
+//     255.255.255.255 ni la multidifusión 224.0.0.0/4 y ff00::/8) o `localhost`; y después de abrir comprueba que la dirección real
+//     no sea la no especificada;
+//   · solo las misiones y los espacios de prueba de esta sesión (403), una sola vez cada resultado (409; el mismo que identifica a un
+//     resultado en `registrarResultado`: misión, persona y fecha al minuto) y hasta 5 por misión
 //     (429): quien tenga la clave no puede llenar el disco;
 //   · tamaño máximo del cuerpo (413), tipo application/json (415), JSON válido y esquema estricto (400);
 //   · lo que `registrarResultado` rechaza (journey vencido, otro build…) es 422; que no se pueda escribir (carpeta que sale del
@@ -15,6 +17,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
+import { claveDeResultado } from './registrar.mjs';
 import { validarResultado } from './resultado.mjs';
 
 export const MAX_BYTES_PREDETERMINADO = 64 * 1024;
@@ -44,6 +47,26 @@ function esNoEspecificada(direccion) {
   return g.every((x) => x === 0) || (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff && g[6] >> 8 === 0);
 }
 
+// ¿Es la difusión (255.255.255.255) o una dirección de multidifusión (224.0.0.0/4, ff00::/8, también su forma IPv4 mapeada)? No es la
+// dirección de una máquina: no sirve para el enlace de una misión. Acepta la forma canónica de una dirección IP válida.
+function esDifusionOMultidifusion(direccion) {
+  const t = isIP(direccion);
+  if (t === 4) {
+    const [a, b, c, d] = direccion.split('.').map(Number);
+    return (a >= 224 && a <= 239) || (a === 255 && b === 255 && c === 255 && d === 255);
+  }
+  if (t !== 6) return false;
+  let canonica;
+  try { canonica = new URL(`http://[${direccion}]`).hostname.slice(1, -1); } catch { return false; }
+  const g = gruposIPv6(canonica);
+  if (g[0] >> 8 === 0xff) return true; // ff00::/8
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) { // ::ffff:a.b.c.d (IPv4 mapeada)
+    const a = g[6] >> 8;
+    return (a >= 224 && a <= 239) || (g[6] === 0xffff && g[7] === 0xffff);
+  }
+  return false;
+}
+
 // Cómo normalizaría esa cadena un navegador o la red (`0`, `0x0`, `00.0.0.0` y `0.0.0.0.` son 0.0.0.0): si queda en una
 // dirección no especificada, es un comodín aunque no esté escrito como `0.0.0.0`.
 function normalizadaComoUrl(texto) {
@@ -51,10 +74,11 @@ function normalizadaComoUrl(texto) {
 }
 
 const MOTIVO_COMODIN = 'tiene que ser una dirección concreta (por ejemplo 127.0.0.1), no 0.0.0.0 (ni 0.0.0.0/8) ni ::: el enlace de cada misión la lleva.';
+const MOTIVO_DIFUSION = 'tiene que ser la dirección de una máquina (por ejemplo 127.0.0.1): una dirección de difusión (255.255.255.255) o de multidifusión (224.0.0.0/4, ff00::/8) no sirve para el enlace de cada misión.';
 const MOTIVO_NO_IP = 'tiene que ser una dirección IP (por ejemplo 127.0.0.1 o ::1) o localhost: un nombre de host no se resuelve, porque el enlace de cada misión lleva la dirección tal cual.';
 
 // → { ok: true, host } con el host en su forma canónica (IPv6 sin corchetes, en minúsculas y abreviado), o
-//   { ok: false, comodin, motivo }. Solo vale una dirección IP concreta tal cual la reconoce `net.isIP` (ni `0x7f.1` ni `127.1`) o
+//   { ok: false, comodin, motivo } (`difusion: true` con la difusión o la multidifusión). Solo vale una dirección IP concreta tal cual la reconoce `net.isIP` (ni `0x7f.1` ni `127.1`) o
 //   `localhost`: otro nombre de host no se resuelve (podría resolverse a todas las interfaces o cambiar entre el enlace y el uso).
 export function validarHostReceptor(dado) {
   const crudo = String(dado ?? '').trim();
@@ -66,6 +90,7 @@ export function validarHostReceptor(dado) {
   if (sin.toLowerCase() === 'localhost') return { ok: true, host: 'localhost' };
   const tipo = isIP(sin);
   if (tipo === 0 || sin.includes('%')) return comodin(false);
+  if (esDifusionOMultidifusion(tipo === 4 ? sin : normalizada)) return { ok: false, comodin: false, difusion: true, motivo: MOTIVO_DIFUSION };
   if (tipo === 4) return { ok: true, host: sin };
   return { ok: true, host: normalizada };
 }
@@ -86,7 +111,7 @@ export function crearReceptor({ token, origenes, registrar, alRegistrar, alError
   const permitir = (lista) => { for (const o of lista ?? []) { try { permitidos.add(new URL(o).origin); } catch { /* no es una dirección: no permite nada */ } } };
   permitir(origenes);
   let misiones = new Map(); // id → { espacio, build, huella, entorno }
-  const hechos = new Set(); // `${journey}|${espacio}|${inicio}`: cada resultado se registra una vez
+  const hechos = new Set(); // `claveDeResultado`: cada resultado se registra una vez (la misma clave de la marca en cvdd/registrados)
   const porMision = new Map(); // `${journey}|${espacio}` → cuántos se registraron
   let hosts = new Set();
 
@@ -191,7 +216,7 @@ export function crearReceptor({ token, origenes, registrar, alRegistrar, alError
     const mision = misiones.get(resultado.journey);
     if (!mision) return rechazar(403, `esta sesión no tiene la misión ${resultado.journey}.`, cors);
     if (resultado.espacio !== mision.espacio) return rechazar(403, 'el espacio de prueba del resultado no es el de esta sesión.', cors);
-    const clave = `${resultado.journey}|${resultado.espacio}|${resultado.inicio}`;
+    const clave = claveDeResultado(resultado);
     if (hechos.has(clave)) return rechazar(409, 'ese resultado ya se registró.', cors);
     const delaMision = `${resultado.journey}|${resultado.espacio}`;
     if ((porMision.get(delaMision) ?? 0) >= MAX_RESULTADOS_POR_MISION) return rechazar(429, `esa misión ya tiene ${MAX_RESULTADOS_POR_MISION} resultados registrados en esta sesión.`, cors);

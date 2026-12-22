@@ -16,7 +16,7 @@ afterEach(() => {
   for (const h of hijos.splice(0)) if (h.exitCode === null) h.kill('SIGKILL');
   limpiar();
 });
-// «Ahora», con segundos: la fecha de un resultado nunca es anterior al inicio de la sesión.
+// «Ahora», con segundos: la fecha (y el inicio) de un resultado nunca es anterior al inicio de la sesión.
 const ahoraConHora = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 async function proyecto() {
@@ -81,7 +81,7 @@ test('un resultado que llega con la clave del enlace se registra, y la sesión c
   const hash = new URLSearchParams(enlace.hash.slice(1));
   const fecha = ahoraConHora();
   const archivo = `cvdd/aceptaciones/${fecha.slice(0, 10)}-J-01.json`;
-  const resultado = await resultadoJ01(p.raiz, { espacio: hash.get('cvdd-espacio'), fecha });
+  const resultado = await resultadoJ01(p.raiz, { espacio: hash.get('cvdd-espacio'), fecha, inicio: fecha });
   const respuesta = await fetch(`${hash.get('cvdd-receptor')}/resultado`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${hash.get('cvdd-token')}`, origin: 'http://127.0.0.1:9' }, body: JSON.stringify(resultado),
   });
@@ -147,6 +147,17 @@ test('D1: toda escritura de una dirección no especificada, y todo nombre que no
   assert.equal(readFileSync(p.env.CVDD_LOG_SIEMBRA, 'utf8'), '', 'no se sembró nada');
 });
 
+test('N7: la difusión y la multidifusión son uso incorrecto (2) antes de sembrar nada, con su motivo', async () => {
+  const p = await proyecto();
+  for (const host of ['255.255.255.255', '224.0.0.1', '239.255.255.255', 'ff02::1', '::ffff:224.0.0.1']) {
+    const x = spawnSync(process.execPath, [CLI, 'sesion', p.raiz, '--receptor-host', host], { env: p.env, encoding: 'utf8', timeout: 20_000 });
+    assert.equal(x.status, 2, host);
+    assert.equal(x.stderr.split('\n')[0], `--receptor-host «${host}» no es válido: tiene que ser la dirección de una máquina (por ejemplo 127.0.0.1): una dirección de difusión (255.255.255.255) o de multidifusión (224.0.0.0/4, ff00::/8) no sirve para el enlace de cada misión.`, host);
+    assert.equal(x.stdout, '', host);
+  }
+  assert.equal(readFileSync(p.env.CVDD_LOG_SIEMBRA, 'utf8'), '', 'no se sembró nada');
+});
+
 test('D1: --receptor-host localhost escucha y el enlace lleva localhost', async () => {
   const p = await proyecto();
   const r = await lanzar(p, ['--receptor-host', 'localhost']);
@@ -161,7 +172,8 @@ test('D1: --receptor-host localhost escucha y el enlace lleva localhost', async 
 // ── S10: lo que la sesión sabe de lo que ofreció ────────────────────────────────────────────────────────
 async function publicarEnLaSesion(r, p, cuerpo) {
   const hash = new URLSearchParams(new URL(/· Un pedido que supera el crédito espera al encargado: (\S+)/.exec(r.salida)[1]).hash.slice(1));
-  const resultado = await resultadoJ01(p.raiz, { espacio: hash.get('cvdd-espacio'), fecha: ahoraConHora(), ...cuerpo });
+  const fecha = cuerpo?.fecha ?? ahoraConHora();
+  const resultado = await resultadoJ01(p.raiz, { espacio: hash.get('cvdd-espacio'), fecha, inicio: fecha, ...cuerpo });
   const respuesta = await fetch(`${hash.get('cvdd-receptor')}/resultado`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${hash.get('cvdd-token')}`, origin: 'http://127.0.0.1:9' }, body: JSON.stringify(resultado) });
   return { respuesta, resultado, json: await respuesta.json() };
 }
@@ -201,7 +213,8 @@ test('y al revés: lo que `registrar` ya escribió no lo duplica la sesión (409
   const p = await proyecto();
   const r = await lanzar(p);
   const hash = new URLSearchParams(new URL(/· Un pedido que supera el crédito espera al encargado: (\S+)/.exec(r.salida)[1]).hash.slice(1));
-  const resultado = await resultadoJ01(p.raiz, { espacio: hash.get('cvdd-espacio'), fecha: ahoraConHora() });
+  const fecha = ahoraConHora();
+  const resultado = await resultadoJ01(p.raiz, { espacio: hash.get('cvdd-espacio'), fecha, inicio: fecha });
   const archivo = join(carpetaTemporal(), 'descargado.json');
   writeFileSync(archivo, JSON.stringify(resultado));
   const x = spawnSync(process.execPath, [CLI, 'registrar', archivo, p.raiz], { env: p.env, encoding: 'utf8' });

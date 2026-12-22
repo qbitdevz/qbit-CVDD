@@ -69,7 +69,7 @@ test('un resultado con la clave, desde el origen del entorno y de esta sesión s
 
 test('también acepta feedback y «no cumple» (los tres resultados), cada uno en su carpeta', async () => {
   const m = await montar();
-  const fb = await pedir(m, { cuerpo: await resultadoJ01(m.raiz, { resultado: 'no_es_lo_que_quiero', espacio: 'esp-1', mutar: (x) => { x.inicio = '2026-04-02T18:00:00.000Z'; } }) });
+  const fb = await pedir(m, { cuerpo: await resultadoJ01(m.raiz, { resultado: 'no_es_lo_que_quiero', espacio: 'esp-1', fecha: '2026-04-02T15:21:00-03:00' }) });
   assert.equal(fb.status, 201, fb.texto);
   assert.equal(fb.json.archivo, 'cvdd/feedback/2026-04-02-J-01.md');
   const nc = await pedir(m, { cuerpo: await resultadoJ01(m.raiz, { resultado: 'no_cumple', espacio: 'esp-1' }) });
@@ -255,10 +255,10 @@ test('lo que registrarResultado rechaza (journey vencido, otra huella, otro buil
 test('cada misión tiene un máximo de resultados por sesión (5): el sexto es 429 y no escribe nada', async () => {
   const m = await montar();
   for (let n = 0; n < 5; n++) {
-    const r = await pedir(m, { cuerpo: { ...m.modelo, inicio: `2026-04-02T18:0${n}:00.000Z` } });
+    const r = await pedir(m, { cuerpo: { ...m.modelo, fecha: `2026-04-02T15:2${n}:00-03:00` } });
     assert.equal(r.status, 201, r.texto);
   }
-  const sexto = await pedir(m, { cuerpo: { ...m.modelo, inicio: '2026-04-02T18:09:00.000Z' } });
+  const sexto = await pedir(m, { cuerpo: { ...m.modelo, fecha: '2026-04-02T15:29:00-03:00' } });
   assert.equal(sexto.status, 429);
   assert.deepEqual(sexto.json, { ok: false, error: 'esa misión ya tiene 5 resultados registrados en esta sesión.' });
   assert.equal(m.nada().length, 5);
@@ -279,9 +279,12 @@ test('iniciar con un host comodín (0.0.0.0, ::) se rechaza: el enlace necesita 
 
 // ── D1 (S10): el host del receptor ───────────────────────────────────────────────────────────────────────
 // Escrituras que escuchan en todas las interfaces aunque no sean la cadena exacta «0.0.0.0» o «::».
-const COMODINES = ['0.0.0.0', '0', '0x0', '00.0.0.0', '0.0.0.0.', '0.1.2.3', '0.255.255.255', '::', '::0', '0:0:0:0:0:0:0:0', '0000::', '[::]', '[::0]', '::ffff:0.0.0.0', '::ffff:0:0', ' 0.0.0.0 ', ''];
-const NO_IP = ['evil.example', 'localhost.', 'localhost.evil.example', '127.0.0.1.', '0x7f.1', '127.1', 'fe80::1%lo', 'a b', '127.0.0.1 ; x', 'localhostx'];
-const CONCRETAS = [['127.0.0.1', '127.0.0.1'], ['127.5.5.5', '127.5.5.5'], ['10.1.2.3', '10.1.2.3'], ['localhost', 'localhost'], ['LOCALHOST', 'localhost'], ['::1', '::1'], ['[::1]', '::1'], ['0:0:0:0:0:0:0:1', '::1'], ['192.168.0.7', '192.168.0.7'], ['1.0.0.1', '1.0.0.1']];
+const COMODINES = ['0.0.0.0', '0', '0x0', '00.0.0.0', '0.0.0.0.', '0.1.2.3', '0.255.255.255', '000', '0x00000000', '::', '::0', '::0.0.0.0', '0:0:0:0:0:0:0:0', '0000::', '[::]', '[::0]', '::ffff:0.0.0.0', '::ffff:0.1.2.3', '::ffff:0:0', '0:0:0:0:0:ffff:0:0', ' 0.0.0.0 ', ''];
+const NO_IP = ['evil.example', 'localhost.', 'localhost.evil.example', '127.0.0.1.', '0x7f.1', '127.1', 'fe80::1%lo', '::%eth0', '2130706433', 'a b', '127.0.0.1 ; x', 'localhostx'];
+// S11 N7: tampoco sirven la difusión ni la multidifusión: no son la dirección de una máquina (y el enlace de cada misión la lleva).
+const DIFUSION = ['255.255.255.255', '224.0.0.1', '224.0.0.0', '230.1.2.3', '239.255.255.255', 'ff00::', 'ff02::1', 'FF05::2', '[ff02::1]', 'ff00:0:0:0:0:0:0:1', '::ffff:255.255.255.255', '::ffff:224.0.0.1', '::ffff:239.1.1.1', '::ffff:ffff:ffff'];
+const MOTIVO_DIFUSION = 'tiene que ser la dirección de una máquina (por ejemplo 127.0.0.1): una dirección de difusión (255.255.255.255) o de multidifusión (224.0.0.0/4, ff00::/8) no sirve para el enlace de cada misión.';
+const CONCRETAS = [['127.0.0.1', '127.0.0.1'], ['::ffff:127.0.0.1', '::ffff:7f00:1'], ['223.255.255.255', '223.255.255.255'], ['240.0.0.1', '240.0.0.1'], ['255.255.255.254', '255.255.255.254'], ['fe80::1', 'fe80::1'], ['fdff::1', 'fdff::1'], ['127.5.5.5', '127.5.5.5'], ['10.1.2.3', '10.1.2.3'], ['localhost', 'localhost'], ['LOCALHOST', 'localhost'], ['::1', '::1'], ['[::1]', '::1'], ['0:0:0:0:0:0:0:1', '::1'], ['192.168.0.7', '192.168.0.7'], ['1.0.0.1', '1.0.0.1']];
 
 test('D1: validarHostReceptor rechaza toda escritura de una dirección no especificada (0.0.0.0/8 y ::) y los nombres que no son localhost', () => {
   for (const host of COMODINES) {
@@ -299,6 +302,25 @@ test('D1: validarHostReceptor rechaza toda escritura de una dirección no especi
     assert.equal(v.motivo, 'tiene que ser una dirección IP (por ejemplo 127.0.0.1 o ::1) o localhost: un nombre de host no se resuelve, porque el enlace de cada misión lleva la dirección tal cual.', host);
   }
   for (const [dado, esperado] of CONCRETAS) assert.deepEqual(validarHostReceptor(dado), { ok: true, host: esperado }, dado);
+});
+
+test('N7: validarHostReceptor rechaza la difusión (255.255.255.255) y la multidifusión (224.0.0.0/4, ff00::/8), escritas como se escriban, con su motivo', () => {
+  for (const host of DIFUSION) {
+    const v = validarHostReceptor(host);
+    assert.equal(v.ok, false, host);
+    assert.equal(v.comodin, false, host);
+    assert.equal(v.difusion, true, host);
+    assert.equal(v.motivo, MOTIVO_DIFUSION, host);
+    assert.equal(esHostComodin(host), false, host);
+  }
+});
+
+test('N7: iniciar rechaza la difusión y la multidifusión antes de abrir nada', async () => {
+  for (const host of DIFUSION) {
+    const receptor = crearReceptor({ token: TOKEN, origenes: [ORIGEN], registrar: () => ({ ok: false }) });
+    // Si por error llegara a abrir, se cierra para no dejar el servidor escuchando.
+    await assert.rejects(receptor.iniciar({ host, puerto: 0 }).then(async (abierto) => { await receptor.cerrar(); return abierto; }), new Error(`el host del receptor ${MOTIVO_DIFUSION}`), host);
+  }
 });
 
 test('D1: iniciar rechaza esas escrituras antes de abrir nada', async () => {
@@ -422,4 +444,48 @@ test('un resultado anterior al inicio de la sesión es 422 (la sesión lo dice e
   assert.equal(r.status, 422, r.texto);
   assert.equal(r.json.error, 'el resultado es del 2026-04-02T15:20:00-03:00, anterior al inicio de la sesión (2026-04-02T18:21:00.000Z): no se registra.');
   assert.deepEqual(m.nada(), []);
+});
+
+// ── S11 ───────────────────────────────────────────────────────────────────────────────────────────────────
+test('N1: una persona con «|», «·» o saltos de línea es 400 con el motivo y no escribe nada', async () => {
+  const m = await montar();
+  for (const [campo, valor, motivo] of [
+    ['nombre', 'Ana | Pérez', '«persona.nombre» no puede tener «|» ni «·» (separan los campos de la evidencia)'],
+    ['rol', 'Ana · 2026-01-01 · misión CVDD J-99 · x.json', '«persona.rol» no puede tener «|» ni «·» (separan los campos de la evidencia)'],
+    ['organizacion', 'a\nb', '«persona.organizacion» no puede tener saltos de línea ni caracteres de control'],
+  ]) {
+    const r = await pedir(m, { cuerpo: { ...m.modelo, persona: { ...m.modelo.persona, [campo]: valor } } });
+    assert.equal(r.status, 400, campo);
+    assert.equal(r.json.error, `el resultado no es válido: ${motivo}.`, campo);
+  }
+  assert.deepEqual(m.nada(), []);
+});
+
+test('N4: el mismo resultado con otro `inicio`, otras mayúsculas o el nombre en NFD es 409 y no hay un segundo archivo; otra misión (otro minuto) se registra', async () => {
+  const m = await montar();
+  assert.equal((await pedir(m, { cuerpo: m.modelo })).status, 201);
+  for (const cambio of [{ inicio: '2026-04-02T18:19:55.001Z' }, { persona: { ...m.modelo.persona, nombre: 'MARTA GÓMEZ' } }, { persona: { ...m.modelo.persona, nombre: 'Marta Gómez' } }, { fecha: '2026-04-02T15:20:30-03:00', fin: '2026-04-02T18:20:30.000Z' }]) {
+    const r = await pedir(m, { cuerpo: { ...m.modelo, ...cambio } });
+    assert.equal(r.status, 409, JSON.stringify(cambio));
+    assert.match(r.json.error, /^ese resultado ya se registró/);
+  }
+  assert.deepEqual(m.nada(), ['2026-04-02-J-01.json']);
+  const otra = await pedir(m, { cuerpo: { ...m.modelo, fecha: '2026-04-02T15:21:00-03:00', fin: '2026-04-02T18:21:00.000Z' } });
+  assert.equal(otra.status, 201, otra.texto);
+});
+
+test('N6: `inicio` después de `fin`, o `fin` después de `fecha`, es 400; empezar antes de la sesión es 422', async () => {
+  const m = await montar();
+  const a = await pedir(m, { cuerpo: { ...m.modelo, inicio: '2026-04-02T18:20:01.000Z' } });
+  assert.equal(a.status, 400);
+  assert.equal(a.json.error, 'el resultado no es válido: «inicio» no puede ser posterior a «fin».');
+  const b = await pedir(m, { cuerpo: { ...m.modelo, fin: '2026-04-02T18:20:01.000Z' } });
+  assert.equal(b.status, 400);
+  assert.equal(b.json.error, 'el resultado no es válido: «fin» no puede ser posterior a «fecha».');
+  assert.deepEqual(m.nada(), []);
+  const s = await montar({ oferta: { desde: new Date('2026-04-02T18:19:57.500Z') } });
+  const c = await pedir(s, { cuerpo: s.modelo });
+  assert.equal(c.status, 422, c.texto);
+  assert.equal(c.json.error, 'el resultado empezó el 2026-04-02T18:19:55.000Z, antes del inicio de la sesión (2026-04-02T18:19:57.500Z): no se registra.');
+  assert.deepEqual(s.nada(), []);
 });
