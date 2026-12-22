@@ -656,7 +656,13 @@ La sesión descarta los espacios al terminar, y termina así:
 
 - **Persona.** Antes del primer paso la misión muestra «Antes de empezar» y pide **nombre, rol y organización** de quien la hace
   (los tres obligatorios, una sola línea de hasta 100 caracteres cada uno). Van en el resultado (`persona`) y, tal cual, en la
-  evidencia (sección 8.2). Se muestran siempre como texto, nunca como HTML. Sin ellos la guía no empieza.
+  evidencia (sección 8.2). Se muestran siempre como texto, nunca como HTML. Sin ellos la guía no empieza. **No pueden tener `|`, `·`,
+  saltos de línea ni caracteres de control**: la barra parte la celda de la tabla de BCDD y el punto medio es el separador de la línea
+  `entregado: nombre · fecha · medio` y de la línea `persona:` del feedback, así que con ellos alguien podría falsificar la fecha o el
+  archivo de esa línea (`Ana · 2026-01-01 · misión CVDD J-99 · x.json`). El formulario lo dice antes de enviar (`Tu nombre no puede tener «|»
+  ni «·»: escribilo sin esos caracteres.`, y lo mismo con `Tu rol` y `Tu organización`) y el esquema del resultado lo vuelve a exigir, igual
+  para el receptor (400) y para `registrar`: `«persona.nombre» no puede tener «|» ni «·» (separan los campos de la evidencia)`. Se mira
+  también el texto normalizado (U+0387 pasa a `·` con NFC, `｜` a `|` con NFKC). Tildes, guiones, puntos, apóstrofos, `&` y la «ñ» valen.
 - **Dos caminos, una sola función.** Al terminar, la misión intenta entregar el resultado al **receptor** de la sesión y, pase lo que
   pase, ofrece **«Descargar resultado»**: el mismo resultado como un archivo JSON (`cvdd-resultado-J-NN-<fecha>.json`).
   `mision.mjs sesion` registra lo que llega al receptor y `mision.mjs registrar <archivo> [carpeta] [--corridas CARPETA]` registra el
@@ -668,7 +674,10 @@ La sesión descarta los espacios al terminar, y termina así:
   (`0.0.0.0`, `0`, `0x0`, `00.0.0.0`, `0.0.0.0.`, cualquier `0.x.y.z` —todo `0.0.0.0/8`—, `::`, `::0`, `0:0:0:0:0:0:0:0`, `0000::`, `[::]`,
   `::ffff:0.0.0.0`, o vacío) escucharía en todas las interfaces y sale con 2 antes de crear ningún espacio: `--receptor-host «0x0» no es
   válido: tiene que ser una dirección concreta (por ejemplo 127.0.0.1), no 0.0.0.0 (ni 0.0.0.0/8) ni ::: el enlace de cada misión la lleva.`
-  **Un nombre de host que no sea `localhost` no se resuelve** y también sale con 2 (`… tiene que ser una dirección IP (por ejemplo 127.0.0.1 o
+  **La difusión y la multidifusión tampoco sirven** (`255.255.255.255`, `224.0.0.0/4`, `ff00::/8`, también en su forma IPv4 mapeada
+  `::ffff:224.0.0.1`): no son la dirección de una máquina y salen con 2 con `--receptor-host «224.0.0.1» no es válido: tiene que ser la
+  dirección de una máquina (por ejemplo 127.0.0.1): una dirección de difusión (255.255.255.255) o de multidifusión (224.0.0.0/4, ff00::/8) no
+  sirve para el enlace de cada misión.` **Un nombre de host que no sea `localhost` no se resuelve** y también sale con 2 (`… tiene que ser una dirección IP (por ejemplo 127.0.0.1 o
   ::1) o localhost: un nombre de host no se resuelve, porque el enlace de cada misión lleva la dirección tal cual.`): un nombre podría
   resolverse a todas las interfaces o a otra dirección entre que se arma el enlace y se usa, y el `Host` del pedido se compara con la
   dirección exacta. Tampoco valen las formas abreviadas (`127.1`, `0x7f.1`) ni con zona (`fe80::1%eth0`). Después de abrir, el receptor
@@ -693,10 +702,10 @@ La sesión descarta los espacios al terminar, y termina así:
   | 401 | Falta la clave de la sesión o no es la correcta (se compara en tiempo constante) |
   | 403 | El `Origin` no es el del entorno de las misiones (el del entorno y el de los enlaces; también el preflight, y sin cabeceras CORS); el `Host` no es el del receptor (DNS rebinding); la misión o el espacio de prueba del resultado no son los de esta sesión |
   | 404 / 405 | Otra ruta, u otro método que `POST` (y `OPTIONS` para CORS) |
-  | 409 / 429 | Ese resultado ya se registró (en esta sesión: misma misión, espacio e `inicio`; o antes, por el receptor o por `mision.mjs registrar`: sección 8.4); no se puede escribir en la carpeta de destino (`cvdd/aceptaciones sale del proyecto (es un enlace a otra carpeta): no se escribe nada.`); la misión ya tiene 5 resultados en la sesión |
+  | 409 / 429 | Ese resultado ya se registró (en esta sesión, con la misma clave que la marca de la sección 8.4: misión, persona y fecha al minuto, sin importar mayúsculas ni NFC/NFD; o antes, por el receptor o por `mision.mjs registrar`); no se puede escribir en la carpeta de destino (`cvdd/aceptaciones sale del proyecto (es un enlace a otra carpeta): no se escribe nada.`); la misión ya tiene 5 resultados en la sesión |
   | 413 / 415 | El cuerpo pesa más de 65536 bytes (se contesta el 413 con la conexión viva, también si el cuerpo es *chunked* y sigue llegando: se lee y descarta hasta un tope); no es `application/json` |
-  | 400 | No es JSON, o no cumple el esquema (campos de más o de menos, tipos y largos acotados, fecha inexistente; `no_es_lo_que_quiero` sin cita) |
-  | 422 | Lo rechaza `registrarResultado` (sección 8.4): journey vencido, contrato en borrador, otro build o huella, un entorno que no es el ofrecido, un `ok` que lo visto no confirma, una fecha anterior al inicio de la sesión… |
+  | 400 | No es JSON, o no cumple el esquema (campos de más o de menos, tipos y largos acotados, fecha inexistente; `inicio` después de `fin` o `fin` después de `fecha`; un nombre, rol u organización con `|`, `·` o saltos de línea; `no_es_lo_que_quiero` sin cita) |
+  | 422 | Lo rechaza `registrarResultado` (sección 8.4): journey vencido, contrato en borrador, otro build o huella, un entorno que no es el ofrecido, un `ok` que lo visto no confirma, una fecha anterior al inicio de la sesión o una misión que empezó antes… |
   | 201 | Registrado: `{ "ok": true, "archivo": "cvdd/aceptaciones/2026-04-02-J-01.json" }`, y la sesión imprime qué escribió |
 
   Un `Origin` ausente (curl, una herramienta) vale solo con la clave. Para el navegador, el receptor contesta el preflight de CORS
@@ -706,9 +715,10 @@ La sesión descarta los espacios al terminar, y termina así:
   `validacion` deja ahí para qué entorno se compiló: `"entorno": "staging"`); sin `--dist`, o con un dist anterior que no lo traía, CVDD no sabe para qué
   entorno se compiló el build y solo exige que el entorno del resultado sea uno donde se permite `validacion` (sección 8.4). Usá `--dist`. Con
   `registrar`, el build del resultado tiene que ser un build cuya corrida en modo `test` pasó (`test-results/cvdd`, `CVDD_CORRIDAS` o
-  `--corridas`) con la huella del resultado, y el journey de hoy tiene que tener esa misma huella. Además, el resultado no puede estar fechado
+  `--corridas`) con la huella del resultado, y el journey de hoy tiene que tener esa misma huella. Además, el resultado no puede estar fechado **ni haber empezado**
   **antes** de lo que lo habilitó: con el receptor, antes de que empezara la sesión; con `registrar`, antes de la corrida en modo `test`
-  (`el resultado es del 2026-04-02T15:20:00-03:00, anterior al inicio de la sesión (2026-04-02T18:21:00.000Z): no se registra.`; si el reloj del
+  (`el resultado es del 2026-04-02T15:20:00-03:00, anterior al inicio de la sesión (2026-04-02T18:21:00.000Z): no se registra.` o `el resultado
+  empezó el 2026-04-02T18:19:30.000Z, antes del inicio de la sesión (2026-04-02T18:20:00.000Z): no se registra.`; si el reloj del
   navegador atrasa respecto del de la sesión, el receptor lo rechaza y la persona puede descargarlo y usar `registrar`, que compara con la
   corrida). Y **se registra una sola vez**: el mismo resultado no se registra dos veces aunque llegue por el receptor y también como archivo
   descargado (sección 8.4).
@@ -831,7 +841,7 @@ En modo `propia` el bloque `contrato` apunta a `cvdd/reglas.md` y no lleva `req`
 
 Cada campo sale del proyecto o del resultado de la misión: `contrato.ruta`, `contrato.version` (la de la fuente de reglas de hoy), `req` y `rn`
 de la fuente y del journey; `sello` es el del journey (los de las reglas que cita); `build.commit` es el id del build (sección 7.1) y
-`build.entorno` el entorno para el que se compiló (sección 7.3; se escribe en minúsculas y recortado, y tiene que ser uno donde se permite `validacion`, sección 8.4); `persona` es lo que escribió quien hizo la misión; `fecha` es su hora, con su
+`build.entorno` el entorno para el que se compiló (sección 7.3; se escribe en minúsculas y recortado, y tiene que ser uno donde se permite `validacion`, sección 8.4); `persona` es lo que escribió quien hizo la misión (sin `|`, `·`, saltos de línea ni caracteres de control: sección 7.2); `fecha` es su hora, con su
 zona, y el nombre del archivo usa su día; `comprobacion` lleva cada ancla de la comprobación y si se cumplió. Cada campo de primer nivel va en
 su línea y los valores chicos en una sola línea, como arriba. Si el journey superó un límite (`limites`, sección 5.1), el archivo suma **al
 final** un campo opcional `friccion` (`"friccion": [{ "tipo": "tiempo", "limite": 90, "real": 120 }]`); sin fricción no aparece, y el informe
@@ -841,7 +851,9 @@ Al pasar un REQ a *Entregado*, BCDD 0.5 suma a la columna *Fuente* del requisito
 `entregado: nombre · fecha · medio`, y el medio puede ser una misión de CVDD:
 `entregado: Marta Gómez · 2026-04-02 · misión CVDD J-01 · cvdd/aceptaciones/2026-04-02-J-01.json`. Lo
 confirma una persona; el agente no lo infiere. No se usa `aprobado_cliente`, que aprueba la versión
-entera del contrato.
+entera del contrato. Esa línea va en una celda de tabla y se separa por « · »: por eso el nombre no puede traer `|` ni `·`, y el código que
+arma la línea (`lineaEntregado`) se niega, además, a armarla con cualquier parte (nombre, día, journey o archivo) que tenga `|`, `·`, un
+salto de línea o un carácter de control, o esté vacía.
 
 La evidencia es un registro interno verificable con git, no un certificado legal. Si un proyecto
 necesita valor legal, se agrega un sello de tiempo externo; queda fuera de esta versión.
@@ -890,15 +902,32 @@ de la sesión y `mision.mjs registrar` (sección 7.2).
   crear nada**: si `cvdd` o `cvdd/aceptaciones` (o `cvdd/registrados`) es un enlace a otra parte —también un enlace roto—, no escribe y no
   crea ninguna carpeta fuera del proyecto: `cvdd/aceptaciones sale del proyecto (es un enlace a otra carpeta): no se escribe nada.` (el receptor
   contesta 409 con ese motivo, nunca 500).
-- **Se registra una sola vez.** Un resultado se identifica por su misión (journey, build y huella), cuándo empezó (`inicio`) y quién la hizo
-  (`persona`); la copia que llega al receptor y la que se descargó y se ingresa con `registrar` son el mismo resultado. Antes de escribir,
-  `registrarResultado` crea una **marca** `cvdd/registrados/<hash>` (los primeros 32 caracteres hexadecimales del SHA-256 de esos datos),
-  con la opción «crear solo si no existe», que es atómica entre procesos; después escribe en ella el nombre del archivo de la evidencia. Si la
-  marca ya estaba, no escribe nada y dice dónde quedó: `ese resultado ya se registró en cvdd/aceptaciones/2026-04-02-J-01.json: no se registra
-  otra vez.` (409 en el receptor; `✖ No se registró nada: …` y salida 1 en `registrar`). Si la evidencia no se puede escribir, la marca se suelta
-  y el resultado se puede registrar cuando se arregle la carpeta. **Decisión:** la marca es un archivo aparte (el formato de §8.2 y §8.3 no
-  cambia), nunca se pisa ni se borra (una marca que ya estaba con otro contenido se respeta y rechaza), va al repositorio con la evidencia, y
-  el lint y el informe la ignoran. Quien edite o borre una marca a mano pierde esta garantía.
+- **Se registra una sola vez.** Un resultado se identifica por su misión (journey, build y huella), quién la hizo (nombre, rol y organización,
+  **sin importar mayúsculas, NFC/NFD ni espacios de más**: `Marta Gómez`, `MARTA GÓMEZ` y `Marta Gómez` descompuesto son la misma
+  persona) y cuándo (la `fecha`, **hasta el minuto**, como instante: la misma hora en otra zona es la misma). El `inicio` **no** entra: un
+  archivo editado con otro `inicio` sigue siendo la misma misión. La copia que llega al receptor y la que se descargó y se ingresa con `registrar`
+  son el mismo resultado. Antes de escribir, `registrarResultado` crea una **marca** `cvdd/registrados/<hash>` (los primeros 32 caracteres
+  hexadecimales del SHA-256 de esos datos), con la opción «crear solo si no existe», que es atómica entre procesos; después escribe en ella
+  el nombre del archivo de la evidencia. Si la marca ya estaba, no escribe nada y dice dónde quedó: `ese resultado ya se registró en
+  cvdd/aceptaciones/2026-04-02-J-01.json: no se registra otra vez.` (409 en el receptor; `✖ No se registró nada: …` y salida 1 en `registrar`).
+  Dos misiones de la misma persona sobre el mismo journey y build dentro del mismo minuto cuentan como una. Si la evidencia no se puede
+  escribir, la marca se suelta y el resultado se puede registrar cuando se arregle la carpeta. **Decisión:** la marca es un archivo aparte (el
+  formato de §8.2 y §8.3 no cambia), nunca se pisa, va al repositorio con la evidencia, y el lint y el informe la ignoran. Quien edite o borre
+  una marca a mano pierde esta garantía.
+  - **Una marca solo se lee si es un archivo común** (no un enlace —tampoco a un archivo del proyecto—, ni una carpeta, ni uno con otro enlace
+    duro, ni de más de 400 bytes) y, aun así, solo se repite en el mensaje si lo que dice es la ruta de una evidencia de CVDD
+    (`cvdd/aceptaciones|feedback|no-cumple/<archivo>.json|md`). Una marca rara o con otra cosa rechaza igual, sin mostrar nada de su contenido:
+    `ese resultado ya se registró: no se registra otra vez.` Así una marca que es un enlace a otro archivo no filtra su contenido en el 409.
+  - **Una marca que quedó a medias no bloquea para siempre.** Si el proceso se cortó entre reservar la marca y escribir la evidencia, la marca
+    queda vacía. Hasta 10 minutos es un duplicado normal (el registro anterior puede estar en curso). Pasados 10 minutos, el rechazo dice cómo
+    recuperarse: `ese resultado quedó a medio registrar: la marca cvdd/registrados/<hash> está vacía desde hace más de 10 minutos (el registro
+    anterior se cortó antes de terminar). Si no hay evidencia de este resultado en cvdd/, borrá esa marca a mano y registralo de nuevo.` Lo mismo si
+    la marca apunta a una evidencia que ya no está: `ese resultado figura registrado en cvdd/aceptaciones/2026-03-01-J-01.json, pero ese archivo no
+    está: si lo quitaste a propósito, borrá a mano la marca cvdd/registrados/<hash> y registralo de nuevo.` **Decisión: CVDD no reclama ninguna marca
+    sola.** Borrar una marca «vieja» mientras otro proceso la está usando dejaría registrar dos veces el mismo resultado, y sin un cerrojo entre
+    procesos no hay forma de que sea atómico; que lo haga una persona, con el nombre exacto de la marca a la vista, es barato y es raro.
+  - Si una carpeta de destino no se puede comprobar (sin permiso, demasiados enlaces…) es un rechazo `escritura` como cualquier otro, con el motivo
+    (`no se pudo comprobar cvdd/aceptaciones: EACCES.`; 409 en el receptor), nunca una excepción.
 - **Nunca toca `bcdd/`.** El paso en BCDD solo se propone (abajo); lo confirma una persona.
 - **Qué rechaza, sin escribir nada** (cada rechazo dice por qué): un resultado que no cumple el esquema; un journey que no existe o no
   es de misión; un contrato BCDD en `borrador`; un journey **vencido** (una regla que cita cambió desde que se selló, sección 6; un journey
@@ -910,16 +939,21 @@ de la sesión y `mision.mjs registrar` (sección 7.2).
   (arriba); y, desde S10, estas tres comprobaciones de integridad, porque el resultado lo manda un navegador o un archivo que alguien pudo editar:
   - **El `ok` de cada comprobación se recalcula** con su `tipo`, su `texto` y lo que se `vio`, con la misma regla del navegador (se comparan sin
     espacios de más; un ancla que no estaba, `visto: null`, nunca cumple): `la comprobación estado-pedido figura como cumplida, pero lo que se vio en
-    pantalla dice lo contrario: no se registra.` Un `visto` guarda como mucho 500 caracteres: si llegó al tope, lo que está más allá no se puede
-    refutar y no se rechaza por eso.
+    pantalla dice lo contrario: no se registra.` Un `visto` guarda como mucho 500 caracteres del texto ya compactado: si el navegador lo cortó en el
+    tope, lo que está más allá no se puede refutar y no se rechaza por eso. Esa excepción vale solo para un `visto` que de verdad pudo salir del
+    navegador así: ya compactado (sin espacios repetidos ni al principio) y de exactamente 500 caracteres. Uno relleno de espacios hasta 500
+    (`Hola` y 496 espacios) no es un texto cortado: su `ok` se recalcula como el de cualquiera.
   - **El `entorno` del resultado** tiene que ser un entorno donde se permite `validacion`, con la misma regla y la misma lista del build
     (`staging`, `development`, `test`, `qa`, `preview` o `entornos_validacion` de `cvdd.yaml`; sin importar mayúsculas ni espacios):
     `el entorno del resultado («production») parece de producción: las misiones solo dan evidencia de un entorno de pruebas (se permite: staging,
     development, test, qa, preview): no se registra.` o `el entorno del resultado («marte») no es un entorno donde se permita validacion (se
     permite: …): no se registra.` En una sesión, además, tiene que ser el del build que se ofreció (sección 7.2): `el resultado es del entorno
     «staging», pero la misión que se ofreció es del entorno «qa»: no se registra.`
-  - **La fecha** no puede ser anterior a la corrida en modo `test` que habilitó la misión (`registrar`) ni al inicio de la sesión (receptor);
-    se compara al segundo, que es lo que lleva `fecha`.
+  - **La fecha y el inicio.** `inicio` ≤ `fin` ≤ `fecha` (error de esquema: `«inicio» no puede ser posterior a «fin»`, `«fin» no puede ser
+    posterior a «fecha»`), y ni la `fecha` ni el `inicio` pueden ser anteriores a la corrida en modo `test` que habilitó la misión
+    (`registrar`: `el resultado empezó el …, antes de la corrida en modo test que habilitó la misión (…): no se registra.`) ni al inicio de la
+    sesión (receptor: `el resultado empezó el …, antes del inicio de la sesión (…): no se registra.`); se compara al segundo, que es lo que lleva
+    `fecha`.
 - **Propuesta para BCDD**, solo con `fuente: { tipo: bcdd }` y una misión aprobada: imprime la línea exacta que BCDD espera en la columna *Fuente*
   del REQ, con el archivo que de verdad se escribió, y avisa si alguna RN citada estaba *Vigente* (una persona puede pasarla a *Acordada*):
 
@@ -936,7 +970,10 @@ de la sesión y `mision.mjs registrar` (sección 7.2).
   **una sola línea**: los saltos de línea y los espacios repetidos (también U+2028 y U+2029) pasan a un espacio y se corta a 200 caracteres con
   «…». Así un `## Lo que vio`, un `## Para ponerlo en rojo` o una valla ```` ```sh ```` escritos en la pantalla o en la cita quedan dentro de
   su línea o de la cita: el feedback tiene una sola sección «Lo que dijo» y una sola «Lo que vio», y el reporte una sola «Para ponerlo en rojo»,
-  cuyo único bloque `sh` es el comando real.
+  cuyo único bloque `sh` es el comando real. **Lo mismo vale para los textos del journey y de las reglas que el reporte «no cumple»
+  copia**: el `titulo`, la `espera`, el `dice` y el ancla de cada paso, y el texto de cada RN pasan a **una sola línea** (saltos de línea,
+  caracteres de control y espacios repetidos a un espacio; estos no se cortan: es lo que hay que reproducir). Un autor de journey no puede
+  abrir una sección «Para ponerlo en rojo» falsa ni meter otro comando `npx playwright test` con un `espera` de varias líneas.
 - **El reporte «no cumple»** lleva: la cabecera (`cvdd`, `journey`, `contrato`, `build: { commit, entorno }`, `persona`, `fecha`), el
   journey y la regla incumplida (su texto, de la fuente), lo que se esperaba, lo que se vio en cada comprobación (`- ✖ estado-pedido: tenía que
   contener «Esperando aprobación»; se vio «Enviado al depósito»`), los **datos de prueba** que siembra el journey (un bloque `json`), los pasos y el
