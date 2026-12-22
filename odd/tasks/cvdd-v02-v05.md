@@ -32,9 +32,9 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 | T2b | S7 | gentle-ai-worker, worktree ../qbit-CVDD-v02 | done | 22d5152 |
 | T2c | S8 | gentle-ai-worker, worktree ../qbit-CVDD-v02 | done | 6bad6fa |
 | T2d | S9 | gentle-ai-worker, worktree ../qbit-CVDD-v02 | done | 0087c38, 0fe52bd + see L19 |
-| T3 | S3 | gentle-ai-worker, branch feat/cvdd-v0.3 | review | see L23 |
-| T3b | S10 | gentle-ai-worker, branch feat/cvdd-v0.3 | review | see L26 |
-| T3c | S11 | gentle-ai-worker, branch feat/cvdd-v0.3 | review | see L29 |
+| T3 | S3 | gentle-ai-worker, branch feat/cvdd-v0.3 | done | b61d2c7..4b80aa6 |
+| T3b | S10 | gentle-ai-worker, branch feat/cvdd-v0.3 | done | b497f03, 19487ec, 86dd2cb |
+| T3c | S11 | gentle-ai-worker, branch feat/cvdd-v0.3 | done | 021e08f, 5e68472 |
 | T4 | S4 | worker after T3 | pending | — |
 | T1b | S6 | gentle-ai-worker, branch feat/cvdd-equivalencias-estrictas (parallel with T2) | done | see L6 |
 | T5 | S5 | worker after T4; LLM provider/credentials decision first | pending | — |
@@ -70,3 +70,4 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 - **L27** (T3b native reviews; 49ffda6 split into b497f03, 19487ec, 86dd2cb, 06fd460 with an identical tree because it exceeded the lens budget): b497f03 receiver approved, no findings (review-730798bf26be7c4e); 19487ec evidence approved (review-6a1a689ecbdfd211) with advisories: a `visto` padded to the 500-char cap makes `okCoherente` accept any ok (hand-edited file can still claim aprobada); offered-entorno comparison re-implements normalisation instead of `clasificarEntorno`; an empty marker left by a crash between reservation and write blocks the result forever with no recovery hint; marker release on write failure untested; `verificarCarpeta` rethrows non-ENOENT errors out of `registrarResultado`; a plugin test asserts minifier output shape; 86dd2cb not due. → T3c with the re-verification findings.
 - **L28** (re-verification mxysjpde-p-gq48 of 06fd460): S10 met (D1-D6 and integrity decisions verified with own probes: 40 host forms, 9 quote payloads, 12 concurrent registrar + receiver → 1 file, tampered markers refused); S3 met except N1 (medium) → S11/T3c with N2-N7 and the L27 review advisories. N8 (session-level receiver failure path only unit-tested) accepted as a known gap.
 - **L29** (T3c evidence): RED per item against the previous code (N1 incl. U+0387 and full-width bar, N2 4 sections, N3, N4, N5 incl. hard link and chmod 000, N6, N7), GREEN; marker release on write failure already green. Parent rerun: `npm test` 583/583, `lint:ejemplo` 0/5, `lint:solo` 0, `test:e2e` green, `test:runtime` 33/33, off+senales 41/41 three runs, no orphans. Decisions accepted: empty markers are never auto-reclaimed (no lock-free safe way), the refusal after 10 min says which marker to delete; a `visto` of 500 identical non-space characters stays accepted (indistinguishable from a real cut; covered by the declared limit that a hand-editable result cannot prove authorship); two missions by the same person on the same journey and build within one minute count as one.
+- **L30** (T3c native reviews): 021e08f approved, no findings (review-90b69408f97470fc); 5e68472 approved (review-86af4690b4dd10f7) with one advisory: markers stored under the previous key would not match — not applicable, the previous key never left this unmerged branch, so no project holds such markers. v0.3 ready to merge.
