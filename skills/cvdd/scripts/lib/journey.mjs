@@ -10,7 +10,7 @@ export const MODOS = ['test', 'mision', 'ayuda'];
 export const ORIGENES = ['ejemplo-aprobado', 'propuesto-por-agente'];
 export const TIPOS_FUENTE = ['bcdd', 'propia'];
 export const RE_SELLO = /^sha256:[0-9a-f]{12}$/;
-const RE_ID_JOURNEY = /^J-\d{2,}$/;
+export const RE_ID_JOURNEY = /^J-\d{2,}$/;
 const RE_REQ = /^(?:[A-Z]{2,}-)?REQ-\d+$/;
 const RE_RN = /^(?:[A-Z]{2,}-)?RN-\d+$/;
 
@@ -249,7 +249,7 @@ export function validarJourney(data, roles, modo = 'bcdd') {
   return { journey, problemas };
 }
 
-// Reads cvdd/journeys/<rol>/*.yaml. Each entry: { archivo, abs, texto, journey, problemas }.
+// Reads cvdd/journeys/<rol>/*.yaml and *.yml. Each entry: { archivo, abs, texto, journey, problemas }.
 export function cargarJourneys(raiz, config) {
   const base = join(raiz, 'cvdd', 'journeys');
   const entradas = [];
@@ -257,9 +257,16 @@ export function cargarJourneys(raiz, config) {
   const archivos = [];
   for (const rol of readdirSync(base).sort()) {
     const dir = join(base, rol);
-    if (!statSync(dir).isDirectory()) continue;
-    for (const f of readdirSync(dir).sort()) {
-      if (f.endsWith('.yaml')) archivos.push({ rel: `cvdd/journeys/${rol}/${f}`, abs: join(dir, f) });
+    // Un symlink roto o en bucle no es una carpeta de rol: se saltea en vez de cortar el lint.
+    let nombres;
+    try {
+      if (!statSync(dir).isDirectory()) continue;
+      nombres = readdirSync(dir).sort();
+    } catch {
+      continue;
+    }
+    for (const f of nombres) {
+      if (f.endsWith('.yaml') || f.endsWith('.yml')) archivos.push({ rel: `cvdd/journeys/${rol}/${f}`, abs: join(dir, f) });
     }
   }
   const roles = config?.roles ?? [];

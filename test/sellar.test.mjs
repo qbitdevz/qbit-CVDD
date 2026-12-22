@@ -95,3 +95,56 @@ test('sellar no toca cvdd.yaml ni el contrato', () => {
   assert.equal(leer(dir, 'cvdd/cvdd.yaml'), CONFIG);
   assert.equal(leer(dir, 'bcdd/contrato.md'), contratoCambiado());
 });
+
+// --- Pendientes S2: configuración inválida y sellos mal formados ---
+
+test('sin «fuente» en cvdd.yaml sellar muestra el problema de configuración y sale con 1', () => {
+  const config = CONFIG.replace('fuente: { tipo: bcdd, contrato: bcdd/contrato.md }\n', '');
+  const dir = proyecto({ contrato: contratoCambiado(), config });
+  const r = sellar('J-01', dir);
+  assert.equal(r.stdout, '');
+  assert.equal(
+    r.stderr,
+    'cvdd/cvdd.yaml: falta el campo «fuente» en cvdd.yaml: usá «fuente: { tipo: bcdd, contrato: bcdd/contrato.md }» o «fuente: { tipo: propia, reglas: cvdd/reglas.md }»\n',
+  );
+  assert.equal(r.code, 1);
+  assert.equal(leer(dir, RUTA), JOURNEY);
+});
+
+test('con una configuración usable pero con problemas, sellar los muestra y no escribe nada', () => {
+  const config = CONFIG.replace('roles: [vendedor, encargado]\n', '').replace('codigo: app', 'codigo: /etc');
+  const dir = proyecto({ contrato: contratoCambiado(), config });
+  const r = sellar('J-01', dir);
+  assert.equal(r.stdout, '');
+  assert.equal(
+    r.stderr,
+    'cvdd/cvdd.yaml: el campo «roles» de cvdd.yaml tiene que ser una lista de nombres\n'
+      + 'cvdd/cvdd.yaml: el campo «codigo» de cvdd.yaml tiene que ser una carpeta (o lista de carpetas) relativa al proyecto\n',
+  );
+  assert.equal(r.code, 1);
+  assert.equal(leer(dir, RUTA), JOURNEY);
+});
+
+test('un sello guardado con caracteres especiales de RegExp se reescribe sin romper', () => {
+  for (const raro of ['sha256:[zz', 'sha256:(((', 'sha256:a+b*', 'sha256:^$|.?']) {
+    const journey = JOURNEY.replace(VIEJO, raro);
+    const dir = proyecto({ journey });
+    const r = sellar('J-01', dir);
+    assert.equal(r.stderr, '', raro);
+    assert.equal(r.stdout, `J-01: sello actualizado (RN-02, regla: ${raro} → ${VIEJO}).\n`, raro);
+    assert.equal(r.code, 0, raro);
+    assert.equal(leer(dir, RUTA), JOURNEY, raro);
+  }
+});
+
+// --- Pendientes S4: el patrón de ID de journey es uno solo (J-NN, dos dígitos o más) ---
+
+test('S4: «J-1» no es un ID de journey: el uso incorrecto sale con 2 y «J-100» sí se busca', () => {
+  const r = cvdd(['sellar', 'J-1', proyecto()], RAIZ);
+  assert.equal(r.stdout, '');
+  assert.equal(r.stderr, 'Uso:\n  cvdd lint [carpeta]\n  cvdd sellar J-NN [carpeta]\n');
+  assert.equal(r.code, 2);
+  const s = sellar('J-100', proyecto());
+  assert.equal(s.stderr, 'No encontré el journey J-100 en cvdd/journeys/.\n');
+  assert.equal(s.code, 1);
+});

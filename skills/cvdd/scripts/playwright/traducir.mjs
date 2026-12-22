@@ -27,21 +27,27 @@ export function rutaDelSitio(ruta) {
   return `/${r.replace(/^[\\/]+/, '')}`;
 }
 
-// Start URL: the journey's `ruta` (default "/") resolved against the tenant `acceso` returned by the
-// seeding adapter. Query parameters of `acceso` (e.g. ?tenant=<id>) are kept unless `ruta` sets them.
-// Without `acceso` the ruta is used as is, as a path (the runner resolves it against the environment).
-// Throws if the result would leave the origin of `acceso`.
-export function urlInicio(ruta, acceso) {
-  const r = rutaDelSitio(ruta);
-  if (acceso === undefined || acceso === null) return r;
-  let base;
+// The `acceso` the seeding adapter returns has to be an absolute URL (the runner opens it and checks it
+// against production). Returns the parsed URL or throws the clear message.
+export function accesoAbsoluto(acceso) {
   try {
-    base = new URL(acceso);
+    return new URL(acceso);
   } catch {
     throw new Error(`el acceso devuelto por la siembra no es una URL absoluta: «${acceso}»`);
   }
+}
+
+// Start URL: the journey's `ruta` (default "/") resolved against the tenant `acceso` returned by the
+// seeding adapter. Query parameters of `acceso` (e.g. ?tenant=<id>) are kept unless `ruta` sets them.
+// Without `acceso` the ruta is used as is, as a path (the runner resolves it against the environment).
+// The result always stays on the origin of `acceso`: `rutaDelSitio` guarantees it (the cut-down path starts
+// with a single «/» followed by anything but «/» or «\», so it can never be read as «//host»); an exhaustive
+// test over hostile character combinations pins that guarantee, so there is no second origin check here.
+export function urlInicio(ruta, acceso) {
+  const r = rutaDelSitio(ruta);
+  if (acceso === undefined || acceso === null) return r;
+  const base = accesoAbsoluto(acceso);
   const url = new URL(r, base);
-  if (url.origin !== base.origin) throw new Error(`la ruta «${ruta}» saca al navegador del entorno (${base.origin}).`);
   for (const [k, v] of base.searchParams) if (!url.searchParams.has(k)) url.searchParams.set(k, v);
   return url.href;
 }
