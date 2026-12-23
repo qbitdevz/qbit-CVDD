@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { parseYaml, YamlError } from './yaml.mjs';
+import { pareceClave, valorSeguro } from '../agente/texto.mjs';
 
 export const EVENTOS = ['click', 'cambio', 'visible'];
 export const MODOS = ['test', 'mision', 'ayuda'];
@@ -161,6 +162,44 @@ export function leerTelemetria(valor) {
   return { telemetria: { proveedor, ...(consentimiento === 'requerido' ? { consentimiento } : {}) } };
 }
 
+export const PROVEEDORES_AGENTE = ['anthropic'];
+export const AGENTE_PREDETERMINADO = { proveedor: 'anthropic', modelo: 'claude-haiku-5-5' };
+const CLAVES_AGENTE = ['proveedor', 'modelo'];
+// El id de un modelo (`claude-haiku-5-5`, `gpt-x:latest`): una sola palabra de letras, números y `. _ : -`, sin espacios.
+export const RE_ID_MODELO = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+// Un id de modelo válido que además no parece una clave de API: una clave pegada donde va el modelo no se acepta (ni se repite en un mensaje).
+export const esIdModelo = (valor) => typeof valor === 'string' && RE_ID_MODELO.test(valor) && !pareceClave(valor);
+export const MENSAJE_ID_MODELO = 'tiene que ser el id de un modelo, sin espacios (por ejemplo claude-haiku-5-5)';
+
+// `agente` de cvdd.yaml (docs/cvdd.md §4.1, §11.1): qué proveedor y qué modelo usa el agente ingenuo (`cvdd agente`). Sin el bloque, o con
+// una sola de las dos claves, valen anthropic y claude-haiku-5-5. La clave de la API nunca va acá: una clave que no existe es un error
+// (y el mensaje no repite el valor) y la clave se lee solo de la variable de entorno del proveedor.
+// → { agente } normalizado ({ proveedor, modelo }) o { problemas: [mensaje] }.
+export function leerAgente(valor) {
+  if (valor === undefined || valor === null) return { agente: { ...AGENTE_PREDETERMINADO } };
+  if (!esMapa(valor)) return { problemas: ['el campo «agente» de cvdd.yaml tiene que ser un mapa con «proveedor» y «modelo»'] };
+  const problemas = [];
+  for (const k of Object.keys(valor)) {
+    if (!CLAVES_AGENTE.includes(k)) {
+      problemas.push(`agente.${valorSeguro(k, 40)} no existe (las claves son «proveedor» y «modelo»${/clave|key|token|secret/i.test(k) ? '; la clave de la API va solo en la variable de entorno del proveedor' : ''})`);
+    }
+  }
+  let proveedor = AGENTE_PREDETERMINADO.proveedor;
+  if (valor.proveedor !== undefined && valor.proveedor !== null) {
+    const dado = typeof valor.proveedor === 'string' ? valor.proveedor.trim() : valor.proveedor;
+    if (!PROVEEDORES_AGENTE.includes(dado)) problemas.push(`agente.proveedor «${valorSeguro(valor.proveedor, 40)}» inválido (${PROVEEDORES_AGENTE.join(' o ')})`);
+    else proveedor = dado;
+  }
+  let modelo = AGENTE_PREDETERMINADO.modelo;
+  if (valor.modelo !== undefined && valor.modelo !== null) {
+    const dado = typeof valor.modelo === 'string' ? valor.modelo.trim() : null;
+    if (dado === null || !esIdModelo(dado)) problemas.push(`agente.modelo «${valorSeguro(valor.modelo, 60)}» inválido: ${MENSAJE_ID_MODELO}`);
+    else modelo = dado;
+  }
+  if (problemas.length) return { problemas };
+  return { agente: { proveedor, modelo } };
+}
+
 export function cargarConfig(raiz) {
   const abs = join(raiz, RUTA_CONFIG);
   const problemas = [];
@@ -209,6 +248,8 @@ export function cargarConfig(raiz) {
   if (deEntornos) p('config', deEntornos);
   const { telemetria, problemas: deTelemetria } = leerTelemetria(data.telemetria);
   for (const m of deTelemetria ?? []) p('config', m);
+  const { agente, problemas: deAgente } = leerAgente(data.agente);
+  for (const m of deAgente ?? []) p('config', m);
   const config = {
     ...data,
     fuente,
@@ -217,6 +258,8 @@ export function cargarConfig(raiz) {
     codigo,
     // Con la telemetría mal escrita no se asume nada: sin consentimiento claro, CVDD no envía (y el error ya cortó el lint y el build).
     telemetria: telemetria ?? { proveedor: 'ninguno' },
+    // Con el agente mal escrito no se asume nada raro: los valores por defecto (el error ya cortó el lint).
+    agente: agente ?? { ...AGENTE_PREDETERMINADO },
   };
   // Sin una fuente usable no hay contra qué comprobar los journeys: tampoco hay config.
   return { config: fuente ? config : null, problemas };
