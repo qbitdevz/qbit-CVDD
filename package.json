@@ -1,6 +1,6 @@
 {
   "name": "qbit-cvdd",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "description": "CVDD (Client Validation Driven Development): journeys que citan el contrato BCDD, sello de reglas, lint y ejecución en Playwright.",
   "license": "MIT",
   "private": true,

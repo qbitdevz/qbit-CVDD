@@ -4,7 +4,7 @@ description: "Trigger: journey, misión CVDD, prueba de aceptación que cita el 
 license: MIT
 metadata:
   author: cvdd-contributors
-  version: "0.1.0"
+  version: "0.5.0"
 ---
 
 # CVDD — Validación del cliente
