@@ -1299,6 +1299,9 @@ viejos igual que CVDD (sección 6.3).
 recibe el texto simple del journey y lo que se ve en la pantalla, intenta la misión, y CVDD dice si llegó, en qué paso dudó o se perdió y qué texto conviene revisar. Sirve para detectar textos o pantallas
 confusas **antes** de ofrecer una misión al cliente (sección 7.1), cuando todavía se arreglan en un rato.
 
+> **Estado de la v0.5:** `cvdd agente` todavía no se corrió contra la API real de Anthropic. Sus pruebas usan un modelo
+> simulado con guion y nunca tocan la red; la integración con el proveedor real está pendiente de una primera corrida.
+
 ```
 cvdd agente [carpeta] [--journey J-NN]... [--modelo ID] [--max-acciones N] [--max-tokens N] [--entorno URL] [--json]
 ```

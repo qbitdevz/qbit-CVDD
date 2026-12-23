@@ -49,7 +49,7 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 | T4c | S13 | gentle-ai-worker, branch feat/cvdd-v0.4 | done | 05eab43, 799efb9, 0f1d65c |
 | T4d | S14 | gentle-ai-worker, branch feat/cvdd-v0.4 | done | 7d3baae, 653865d |
 | T5 | S5 | gentle-ai-worker, branch feat/cvdd-v0.5 | done | 28cce9e, ac92e0b, 9a42290, a004e5f |
-| T5b | S15 | gentle-ai-worker, branch feat/cvdd-v0.5 | review | see L52 |
+| T5b | S15 | gentle-ai-worker, branch feat/cvdd-v0.5 | done | 4e7f8d6, 7ca6ad3 |
 
 ## Log
 
@@ -106,3 +106,4 @@ One branch and one PR per task, merged to `main` after its checks; T2 runs in wo
 - **L51** (verification mxz7av40-z-iauo of 88450c4): S5 unmet — D1 blocker (popup crashes the CLI, tenant left alive, 6/6); point 2 (what the model sees) met byte-identical to the docs across 37 runs with nothing internal leaked; point 4 (verdict by CVDD) met; key never leaked whole in 39 provider cases and 14 CLI runs; CI, production and signal rails met. → S15/T5b.
 - **L52** (T5b evidence): RED agente-proveedor 9/25, agente-prompt 2/12, agente-config 7/19, agente-cli 10 (hanging), two new unit files missing exports, popup spec reproduced `Frame for this navigation request is not available` against a HEAD copy, nested-anchor spec failed on HEAD; GREEN. Parent rerun: `npm test` 901/901, `lint:ejemplo` 0/5, `lint:solo` 0, `test:e2e` green, `test:runtime` 75/75, off+senales 41/41 three runs, agente-cli 51/51 twice, no orphans, no literal key-shaped string in skills/ or test/. Accepted costs: 150 ms wait per action for late popups; echoed values of 40+ chars without spaces shown as «(valor oculto)».
 - **L53** (T5b native reviews): 4e7f8d6 approved (review-411c07d858adc070) with one advisory: model ids with a run of 40+ chars are now rejected (low impact, Anthropic ids are short); 7ca6ad3 approved, no findings (review-ab27fb180a21b176). Next: the authorised real Haiku run (L47).
+- **L54** (user, after no ANTHROPIC_API_KEY was found in qbit-vault): «Publicar la 0.5.0 sin corrida real». README and docs/cvdd.md §11.4 now state that `cvdd agente` has not been run against the real Anthropic API; its tests use a scripted fake model and never touch the network. The real run (L47) is dropped for this release.

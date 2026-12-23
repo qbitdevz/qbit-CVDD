@@ -25,6 +25,9 @@ The full specification (in Spanish) is [`docs/cvdd.md`](docs/cvdd.md).
 > (v0.5: run by hand only, never in CI or against production, key only from `ANTHROPIC_API_KEY`, and the
 > test environment's page content is sent to the provider, so use seeded test data). The skill's
 > instructions and CLI messages are in Spanish.
+>
+> ⚠️ **`cvdd agente` has not been run against the real Anthropic API yet.** Its tests use a scripted fake
+> model and never touch the network. The first real run is still pending: report what you see.
 
 ## Install
 
