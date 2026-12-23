@@ -1,9 +1,9 @@
 ---
 cvdd: 1
 documento: Especificación CVDD (Client Validation Driven Development)
-version: 0.1
+version: 0.5
 estado: borrador
-actualizado: 2026-12-22
+actualizado: 2026-12-23
 depende_de: BCDD 0.6 (opcional: CVDD también se usa sola, con sus propias reglas en cvdd/reglas.md)
 reemplaza: "Especificación Técnica_ Metodología IVU … Gentle-AI.docx" (v1.2.1), que queda como idea original
 ---
